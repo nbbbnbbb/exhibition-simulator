@@ -10,6 +10,7 @@ export default function ArtworkCatalog({
   onClose,
   onEdit,
   onImport,
+  onIntake,
 }) {
   const fileInput = useRef();
   const [error, setError] = useState('');
@@ -22,6 +23,9 @@ export default function ArtworkCatalog({
       wide
     >
       <div className="catalog-toolbar">
+        <Button icon="upload" onClick={onIntake}>
+          作品投稿の受付
+        </Button>
         <Button
           icon="download"
           onClick={() =>

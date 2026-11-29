@@ -1,6 +1,6 @@
 # GitHubログインの設置
 
-アプリ本体はGitHub Pages、保存先は `nbbbnbbb/exhibition-simulator` の `ma-saves` ブランチ、認証コードの交換だけをVercelのNode.js Functionで実行します。利用者はGitHubでログインし、トークンを手入力しません。
+アプリ本体はGitHub Pages、保存先は `nbbbnbbb/exhibition-simulator` の `ma-saves` ブランチです。認証コードの交換はVercelのNode.js Functionで実行します。利用者はGitHubでログインし、トークンを手入力しません。同じVercelプロジェクトで [作品投稿](ARTWORK-INTAKE.md) の受付も設定できます。
 
 ## 現在の公開設定
 
@@ -38,7 +38,7 @@
 
    `OAUTH_STATE_KEY` は、管理者の手元で `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` を一度実行して生成します。`.env.example` はキー名だけを示す見本です。秘密を入れたファイルはコミットしません。
 
-5. 環境変数を反映して認証サーバーを再デプロイします。サーバーのURLはログインできるよう一般アクセス可能にしますが、エンドポイントはログイン処理だけで、ファイル書き込みや任意URLへの中継機能は持ちません。
+5. 環境変数を反映して認証サーバーを再デプロイします。サーバーのURLはログインできるよう一般アクセス可能にします。GitHubリポジトリへの書き込みはブラウザーからGitHub API経由で行います。
 6. GitHubリポジトリの Settings → Secrets and variables → Actions → Variables へ **`MA_GITHUB_AUTH_URL`** を追加し、認証サーバーのHTTPSオリジンを設定します。これは公開URLであり秘密ではありません。Pagesのビルドに `VITE_GITHUB_AUTH_URL` として渡します。Client Secretや認証キーには `VITE_` を付けません。
 7. 保存先 `ma-saves` ブランチを作成します。ブランチのルールで保存先への書き込みを拒否しないようにします。`main` の保護ルールを解除する必要はありません。
 8. Pagesをビルド・公開し、管理者のGitHubアカウントでログインして別名保存・上書き保存を確認します。別の未ログインのブラウザーで共有URLが開けることも確認します。
