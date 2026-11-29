@@ -474,6 +474,14 @@ export function createProject() {
 export function validateProject(d) {
   if (!d || d.schemaVersion !== SCHEMA_VERSION || typeof d.name !== 'string' || d.name.length > 200)
     throw new Error('対応するMAプロジェクト形式ではありません（schemaVersion: 1）');
+  if (
+    d.artworkIntakeId !== undefined &&
+    (typeof d.artworkIntakeId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        d.artworkIntakeId,
+      ))
+  )
+    throw new Error('作品投稿の受付番号が不正です');
   validateDisplaySettings(d);
   validateLabels(d);
   const bounds = {

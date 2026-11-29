@@ -41,19 +41,41 @@ export function download(name, data, type = 'application/json') {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export async function readImage(file) {
+export async function readImage(file, { crop, maxJPEGBytes } = {}) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
     throw new Error('JPEG・PNG・WebP画像を選んでください');
   if (file.size > 30 * 1024 * 1024) throw new Error('画像は1枚30 MB以内にしてください');
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL('image/jpeg', 0.9);
+  try {
+    const x = crop ? Math.min(bitmap.width - 1, Math.round((bitmap.width * crop.left) / 100)) : 0;
+    const y = crop ? Math.min(bitmap.height - 1, Math.round((bitmap.height * crop.top) / 100)) : 0;
+    const right = crop ? Math.round((bitmap.width * crop.right) / 100) : bitmap.width;
+    const bottom = crop ? Math.round((bitmap.height * crop.bottom) / 100) : bitmap.height;
+    const width = Math.max(1, right - x),
+      height = Math.max(1, bottom - y);
+    const scale = Math.min(1, 2048 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
+    if (!maxJPEGBytes) return canvas.toDataURL('image/jpeg', 0.9);
+    for (const quality of [0.9, 0.75, 0.6, 0.4]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob) throw new Error('作品画像を処理できませんでした');
+      if (blob.size <= maxJPEGBytes) {
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('作品画像を処理できませんでした'));
+          reader.readAsDataURL(blob);
+        });
+      }
+    }
+    throw new Error('画像を2 MB以内に圧縮できませんでした。画像か範囲を変更してください');
+  } finally {
+    bitmap.close();
+  }
 }

@@ -1,0 +1,238 @@
+.intake-page {
+  max-width: 850px;
+  margin: 0 auto;
+  padding: clamp(20px, 5vw, 56px) 16px 56px;
+  box-sizing: border-box;
+  font:
+    15px/1.58 system-ui,
+    sans-serif;
+  color: #202d25;
+}
+body:has(.intake-page) {
+  margin: 0;
+  background: #efeee9;
+}
+.intake-page-header {
+  margin: 0 0 22px;
+}
+.intake-page-header p {
+  margin: 0;
+  color: #4d6251;
+}
+.intake-page h1 {
+  font-size: clamp(30px, 7vw, 48px);
+  line-height: 1.2;
+  margin: 8px 0;
+}
+.intake-page h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.intake-page .intake-exhibition {
+  font-size: 17px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.intake-card {
+  background: #fffefa;
+  border: 1px solid #d1d5c8;
+  border-radius: 14px;
+  padding: clamp(16px, 4vw, 32px);
+}
+.intake-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.intake-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.intake-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 600;
+}
+.intake-field input,
+.intake-field select,
+.intake-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: normal;
+  color: #202d25;
+  background: #fff;
+  border: 1px solid #a4ada0;
+  border-radius: 6px;
+}
+.intake-field input[type='range'] {
+  padding: 0;
+  accent-color: #365c43;
+}
+.intake-field textarea {
+  resize: vertical;
+}
+.intake-field small {
+  color: #4d6251;
+  font-weight: normal;
+}
+.intake-field-note {
+  margin: 10px 0;
+  color: #475c4d;
+  font-size: 0.9em;
+}
+.intake-fields .intake-field-note,
+.intake-full {
+  grid-column: 1 / -1;
+}
+.intake-fields .intake-field-note {
+  margin: 0;
+}
+.intake-file {
+  margin: 20px 0 12px;
+}
+.intake-primary,
+.intake-secondary {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid #365c43;
+  border-radius: 7px;
+  background: #fffefa;
+  font: inherit;
+  color: #294a34;
+  cursor: pointer;
+}
+.intake-primary {
+  color: #fff;
+  background: #365c43;
+}
+.intake-primary:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.intake-error {
+  color: #9f2828;
+  overflow-wrap: anywhere;
+}
+.intake-crop {
+  padding: 12px;
+  background: #f4f5ef;
+  border-radius: 8px;
+}
+.intake-crop-heading,
+.intake-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.intake-crop-heading {
+  justify-content: space-between;
+}
+.intake-crop-images {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.intake-crop-frame {
+  width: fit-content;
+  max-width: 100%;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+}
+.intake-crop-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  user-select: none;
+}
+.intake-crop-selection {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 180vmax #1119;
+  pointer-events: none;
+}
+.intake-crop-result {
+  margin: 0;
+  min-width: 0;
+}
+.intake-crop-result figcaption {
+  margin-bottom: 4px;
+  color: #4d6251;
+}
+.intake-crop-result div {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  background: #e5e9e0;
+}
+.intake-crop-result img {
+  position: absolute;
+  display: block;
+  height: auto;
+  max-width: none;
+}
+.intake-crop-adjust {
+  margin-top: 10px;
+}
+.intake-crop-adjust summary {
+  cursor: pointer;
+}
+.intake-crop-adjust .intake-fields {
+  margin-top: 8px;
+}
+.intake-inbox {
+  display: grid;
+  gap: 10px;
+}
+.intake-inbox h3,
+.intake-inbox p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.intake-inbox-invitation,
+.intake-review {
+  padding: 12px;
+  border: 1px solid #cbd6c9;
+  border-radius: 8px;
+  display: grid;
+  gap: 10px;
+}
+.intake-submissions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.intake-submissions li {
+  padding: 8px 0;
+  border-bottom: 1px solid #d8ddd5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.intake-submissions li button {
+  flex-shrink: 0;
+}
+.intake-review img {
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  justify-self: center;
+}
+@media (max-width: 520px) {
+  .intake-crop-images {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .intake-crop-result div {
+    width: min(100%, 270px);
+  }
+}

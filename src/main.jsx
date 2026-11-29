@@ -6,6 +6,7 @@ import Plan from './Plan.jsx';
 import PlanWindow, { usePlanWindow } from './PlanWindow.jsx';
 import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
+import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
 import CloudProjects from './CloudProjects.jsx';
 import { cloudURL, parseCloudURL, readCloudProject } from './cloudStorage.js';
 import PackingFields from './PackingFields.jsx';
@@ -2481,6 +2482,7 @@ function App() {
           Button={Button}
           onClose={() => setModal(null)}
           onEdit={(id) => setModal({ type: 'edit-artwork', id })}
+          onIntake={() => setModal('artwork-intake')}
           onImport={(data) => {
             const next = mergeCatalog(project, data, validateProject);
             for (const l of next.layouts)
@@ -2497,6 +2499,39 @@ function App() {
             assertInventoryChange(project, next);
             update((d) => Object.assign(d, next));
             tell('作品リストを取り込みました。直前の状態へは「元に戻す」で戻せます');
+          }}
+        />
+      )}
+      {modal === 'artwork-intake' && (
+        <ArtworkIntakeInbox
+          key={project.artworkIntakeId ?? 'new-intake'}
+          project={project}
+          session={cloudSession}
+          onSession={setCloudSession}
+          onClose={() => setModal('catalog')}
+          Modal={Modal}
+          Button={Button}
+          onConnectIntake={(id) =>
+            setHistory((h) => {
+              const attach = (p) => ({ ...p, artworkIntakeId: id });
+              return {
+                past: h.past.map(attach),
+                present: attach(h.present),
+                future: h.future.map(attach),
+              };
+            })
+          }
+          onImport={(art) => {
+            if (project.artworks.some(({ id }) => id === art.id))
+              throw new Error('この投稿はすでに追加済みです');
+            mergeCatalog(
+              project,
+              { format: 'ma-artwork-catalog', version: 1, artworks: [art] },
+              validateProject,
+            );
+            update((d) => {
+              if (!d.artworks.some(({ id }) => id === art.id)) d.artworks.push(art);
+            });
           }}
         />
       )}

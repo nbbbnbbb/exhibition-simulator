@@ -4,5 +4,12 @@
   "type": "module",
   "engines": {
     "node": "24.x"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
   }
 }

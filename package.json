@@ -14,6 +14,7 @@
     "test:objects": "node --test tests/scene-objects.test.mjs",
     "test:objects:ui": "node scripts/scene-objects-test.mjs",
     "test:cloud": "node scripts/cloud-projects-test.mjs",
+    "test:intake": "node auth-server/artwork-intake.test.mjs",
     "test:steel-context": "node scripts/steel-context-test.mjs",
     "test:object-actions": "node scripts/object-actions-test.mjs",
     "test:partitions": "node scripts/partition-placement-test.mjs",
