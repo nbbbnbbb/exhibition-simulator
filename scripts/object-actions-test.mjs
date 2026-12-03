@@ -20,7 +20,7 @@ const root = path.resolve('dist'),
 await fs.mkdir(output, { recursive: true });
 page.on('pageerror', (e) => errors.push(e.message));
 if (!process.env.MA_TEST_URL)
-  await page.route('http://127.0.0.1:5173/**', async (route) => {
+  await page.context().route('http://127.0.0.1:5173/**', async (route) => {
     const pathname = decodeURIComponent(new URL(route.request().url()).pathname),
       file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
     if (!file.startsWith(root + path.sep)) return route.fulfill({ status: 403, body: '' });
@@ -42,6 +42,7 @@ if (!process.env.MA_TEST_URL)
   });
 const seed = createProject();
 seed.name = '右クリックと行列追加の検証';
+Object.assign(seed.layouts[0].lighting, { spots: false, rails: false });
 Object.assign(seed.artworks[0], {
   quantity: 8,
   width: 600,
@@ -99,6 +100,16 @@ async function at3D(camera, point, button) {
   );
   await page.mouse.move(x, y);
   if (button) await page.mouse.click(x, y, { button });
+}
+async function waitForCamera(camera) {
+  await page.waitForFunction(
+    ({ x, z }) => {
+      const { cameraX, cameraZ } = document.querySelector('.mini-map svg').dataset;
+      return Math.abs(Number(cameraX) - x) < 15 && Math.abs(Number(cameraZ) - z) < 15;
+    },
+    { x: camera.position.x * 1000, z: camera.position.z * 1000 },
+    { polling: 100 },
+  );
 }
 try {
   await page.goto(process.env.MA_TEST_URL || 'http://127.0.0.1:5173/', {
@@ -165,6 +176,51 @@ try {
   await waitProject(page, (p) => layout(p).placements.length === 2);
   await page.getByRole('button', { name: 'やり直す', exact: true }).click();
   await waitProject(page, (p) => layout(p).placements.length === 6);
+
+  await page.getByRole('button', { name: '4点の画像を個別に割り当て', exact: true }).click();
+  const images = page.getByRole('dialog', { name: '作品ごとの画像を割り当て' });
+  const files = images.locator('input[type=file]');
+  assert.equal(await files.count(), 4);
+  for (const [index, color] of ['red', 'blue'].entries()) {
+    const data = await page.evaluate((color) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 12;
+      const context = canvas.getContext('2d');
+      context.fillStyle = color;
+      context.fillRect(0, 0, 12, 12);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, color);
+    await files.nth(index + 2).setInputFiles({
+      name: `${color}.png`,
+      mimeType: 'image/png',
+      buffer: Buffer.from(data, 'base64'),
+    });
+    await images.getByRole('button', { name: 'ライブラリの画像に戻す' }).nth(index).waitFor();
+  }
+  await images.getByRole('button', { name: '画像の割り当てを保存' }).click();
+  const withImages = await waitProject(
+    page,
+    (p) => layout(p).placements.filter((p) => p.image).length === 2,
+  );
+  const copies = layout(withImages).placements.filter((p) => p.image);
+  assert.equal(new Set(copies.map((p) => p.image)).size, 2);
+  assert.ok(copies.every((p) => p.artworkId === added[0].artworkId));
+  assert.deepEqual(withImages.artworks, seed.artworks);
+  await page
+    .locator(`.plan-panel [data-placement-id="${copies[0].id}"]`)
+    .click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '作品情報を表示' }).click();
+  const assigned = page.getByRole('dialog', { name: '作品情報' });
+  assert.equal(await assigned.locator('img').getAttribute('src'), copies[0].image);
+  await assigned.getByRole('button', { name: '閉じる', exact: true }).first().click();
+  await undo();
+  await waitProject(
+    page,
+    (p) => layout(p).placements.length === 6 && layout(p).placements.every((p) => !p.image),
+  );
+  check(
+    'same-catalog placements accept different images, details use the override, and Undo clears both',
+  );
   await undo();
   await waitProject(page, (p) => layout(p).placements.length === 2);
   check(
@@ -173,7 +229,8 @@ try {
 
   await original().click();
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  await page.locator('.mini-map svg').waitFor();
+  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).press('Enter');
   const p = seed.layouts[0].placements[0],
     art = seed.artworks[0],
     wall = walls(seed.building, seed.layouts[0].partitions, seed.rails).find(
@@ -187,6 +244,9 @@ try {
     pos.z / 1000 + wall.normal.z * 3,
   );
   focused.lookAt(pos.x / 1000, pos.y / 1000, pos.z / 1000);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await at3D(focused, [pos.x, pos.y, pos.z], 'right');
   await menu().getByRole('menuitem', { name: '作品情報を表示', exact: true }).click();
   info = page.getByRole('dialog', { name: '作品情報', exact: true });
@@ -233,14 +293,12 @@ try {
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.getByRole('button', { name: '全体を表示', exact: true }).click();
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
   const overview = new THREE.PerspectiveCamera(50, 1, 0.03, 250),
     b = seed.building,
     g = partitionGeometry(seed.layouts[0].partitions[0], seed.rails);
   overview.position.set(b.mainWidth / 1000 + 22, 29, b.length / 1000 + 13);
   overview.lookAt((b.mainWidth - b.overallWidth) / 4000, 0, b.length / 2000);
+  await waitForCamera(overview);
   await at3D(overview, [g.x, 1500, g.z], 'right');
   await menu().getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
   confirm = page.getByRole('dialog', { name: '可動壁を削除しますか', exact: true });
@@ -254,9 +312,48 @@ try {
     (p) => layout(p).placements.length === 2 && layout(p).partitions.length === 1,
   );
   check('3D: partition right-click deletion, Undo and reload preserve the project');
+
+  const vertical = seed.rails.find((r) => r.id === 'rail-centre');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
+  await waitForCamera(overview);
+  await at3D(overview, [g.x, 2500, g.z]);
+  await page.mouse.down();
+  await at3D(overview, [vertical.x1, 0, g.z + 3700]);
+  await page.getByText('可動壁を移動中', { exact: true }).waitFor();
+  assert.equal(layout(await storedProject(page)).partitions[0].railId, 'rail-cross-3');
+  await page.mouse.up();
+  const rotated = await waitProject(page, (p) => layout(p).partitions[0].railId === vertical.id);
+  assert.deepEqual(layout(rotated).placements, seed.layouts[0].placements);
+  assert.equal(layout(rotated).partitions[0].id, 'part');
+  check(
+    '3D: drag to a perpendicular rail, preview before release, mounted artwork keeps its face and wall coordinates',
+  );
+
+  const popupPromise = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '平面図を別ウィンドウで開く' }).click();
+  const popup = await popupPromise;
+  await popup.bringToFront();
+  await popup.waitForFunction(() => {
+    const planWindow = document.querySelector('.plan-window');
+    return planWindow && getComputedStyle(planWindow).display === 'flex';
+  });
+  const popupWall = popup.locator('[data-partition-id="part"]');
+  await popupWall.click({ button: 'right' });
+  await popup.getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
+  const popupConfirm = popup.getByRole('dialog', { name: '可動壁を削除しますか' });
+  await popupConfirm.getByRole('button', { name: '可動壁を削除', exact: true }).click();
+  await waitProject(page, (p) => layout(p).partitions.length === 0);
+  await popup.getByRole('button', { name: '元に戻す' }).click();
+  await waitProject(page, (p) => layout(p).partitions[0]?.railId === vertical.id);
+  await popup.close();
+  check(
+    'detached plan: right-click deletion opens confirmation in the same window, with working Undo',
+  );
   assert.deepEqual(errors, []);
   await fs.writeFile(`${output}/report.json`, JSON.stringify({ checks, errors }, null, 2));
 } catch (error) {
+  if (errors.length) console.error(errors);
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true }).catch(() => {});
   throw error;
 } finally {

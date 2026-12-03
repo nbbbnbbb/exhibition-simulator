@@ -4,6 +4,8 @@ import './artwork-arrangement.css';
 export default function ArtworkArrangement({
   selectedCount,
   targetCount,
+  sameWall,
+  wallName,
   onArrange,
   Button,
   NumberField,
@@ -14,6 +16,7 @@ export default function ArtworkArrangement({
   const [gapX, setGapX] = useState(500);
   const [gapY, setGapY] = useState(500);
   const columns = Math.min(gridColumns, Math.max(1, targetCount));
+  const canArrange = sameWall && targetCount >= 2;
   const alignments = [
     ['left', '左端'],
     ['horizontal-center', '左右中央'],
@@ -31,7 +34,7 @@ export default function ArtworkArrangement({
         {alignments.map(([alignment, label]) => (
           <Button
             key={alignment}
-            disabled={selectedCount < 2}
+            disabled={!canArrange || selectedCount < 2}
             aria-label={`${label}を揃える`}
             onClick={() => onArrange({ mode: 'align', alignment }, `${label}を揃えました`)}
           >
@@ -39,7 +42,9 @@ export default function ArtworkArrangement({
           </Button>
         ))}
       </div>
-      <p className="field-note">選択範囲の端・中央が基準。左右は壁を正面から見た向きです。</p>
+      {sameWall && (
+        <p className="field-note">対象壁面 {wallName}。左右はこの面を正面から見た向きです。</p>
+      )}
       <div className="section-label arrangement-heading">
         均等配置{' '}
         <span>
@@ -59,7 +64,7 @@ export default function ArtworkArrangement({
       <Button
         className="full"
         icon="ruler"
-        disabled={targetCount < 2}
+        disabled={!canArrange}
         onClick={() =>
           onArrange(
             { mode: 'distribute', axis },
@@ -72,7 +77,7 @@ export default function ArtworkArrangement({
       <div className="gap-row">
         <NumberField label="作品間のすき間" value={gap} max={20000} onChange={setGap} />
         <Button
-          disabled={targetCount < 2}
+          disabled={!canArrange}
           onClick={() =>
             onArrange(
               { mode: 'distribute', axis, gap },
@@ -83,7 +88,9 @@ export default function ArtworkArrangement({
           適用
         </Button>
       </div>
-      <p className="field-note">横は左端、縦は上端を固定して指定のすき間を適用します。</p>
+      <p className="field-note">
+        横は左端、縦は上端を基準にします。壁端を越える場合は全体をずらします。
+      </p>
       <details className="arrangement-grid">
         <summary>行列に並べる</summary>
         <div className="arrangement-fields">
@@ -107,7 +114,7 @@ export default function ArtworkArrangement({
         <Button
           className="full"
           icon="grid"
-          disabled={targetCount < 2}
+          disabled={!canArrange}
           onClick={() =>
             onArrange(
               { mode: 'grid', columns, gapX, gapY },

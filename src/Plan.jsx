@@ -1,5 +1,5 @@
 import { useRef, useEffect, useMemo } from 'react';
-import { walls, polygon, format, fitPartition, partitionGeometry } from './domain.js';
+import { walls, polygon, format, partitionGeometry } from './domain.js';
 import {
   previewArtworkAddition,
   artworkBatchDimensions,
@@ -9,7 +9,7 @@ import {
 import { artworkLabelRows } from './artworkLabels.js';
 import { frameGeometry, validateFrame } from './steelFrames.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
-import { pickPartitionRail, previewPartition } from './partitionPlacement.js';
+import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
 import { objectFootprint, validateSceneObject } from './sceneObjects.js';
 export default function Plan({
   project,
@@ -58,8 +58,13 @@ export default function Plan({
     return new Map(project.artworks.map((art) => [art.id, artworkLabelRows(art, labelSettings)]));
   }, [mini, labelSettings, project.artworks]);
   const b = project.building,
-    layout = project.layouts.find((l) => l.id === project.activeLayoutId),
-    ws = walls(b, layout.partitions, project.rails);
+    layout = project.layouts.find((l) => l.id === project.activeLayoutId);
+  const movingPart =
+    partitionPreview?.moving && partitionPreview.valid && partitionPreview.partition;
+  const displayParts = movingPart
+    ? layout.partitions.map((p) => (p.id === movingPart.id ? movingPart : p))
+    : layout.partitions;
+  const ws = walls(b, displayParts, project.rails);
   const x = b.mainWidth - b.overallWidth;
   const pad = mini ? 1300 : 3300;
   const sw = mini ? 150 : 70;
@@ -87,9 +92,11 @@ export default function Plan({
         steelDrag.current.element.removeAttribute('transform');
         steelDrag.current = null;
       }
-      if (drag.current && drag.current.type !== 'partition') {
+      if (drag.current) {
+        const d = drag.current;
         drag.current = null;
-        onMoveEnd?.();
+        if (d.type === 'partition') onPartitionPreview?.(null);
+        else onMoveEnd?.();
       }
     };
     const key = (event) => {
@@ -100,8 +107,9 @@ export default function Plan({
     return () => {
       ownerWindow.removeEventListener('keydown', key);
       ownerWindow.removeEventListener('blur', cancel);
+      cancel();
     };
-  }, [onMoveEnd]);
+  }, [onMoveEnd, onPartitionPreview]);
   const point = (e) => {
     const p = svg.current.createSVGPoint();
     p.x = e.clientX;
@@ -180,19 +188,20 @@ export default function Plan({
     if (e.button !== 0) return;
     e.stopPropagation();
     const multi = e.shiftKey || e.ctrlKey || e.metaKey;
-    if (mini || multi) {
+    if (mini) {
       onSelect(p.id, multi);
       return;
     }
-    const ids = selected.includes(p.id) ? [...selected] : [p.id];
-    if (!selected.includes(p.id)) onSelect(p.id);
+    const wasSelected = selected.includes(p.id);
+    const ids = wasSelected ? [...selected] : multi ? [...selected, p.id] : [p.id];
+    if (!wasSelected && !multi) onSelect(p.id);
     const w = ws.find((w) => w.id === p.wallId);
     const start = point(e);
     drag.current = {
       p,
       ids,
-      w,
-      start,
+      multi,
+      wasSelected,
       startClient: { x: e.clientX, y: e.clientY },
       grabX:
         ((start.x - w.start.x) * w.tangent.x + (start.y - w.start.z) * w.tangent.z - p.s) *
@@ -211,6 +220,7 @@ export default function Plan({
       p,
       w: partitionGeometry(p, project.rails),
       start: point(e),
+      startClient: { x: e.clientX, y: e.clientY },
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -256,41 +266,60 @@ export default function Plan({
   const move = (e) => {
     const d = drag.current;
     if (!d) return;
-    if (d.type !== 'partition') {
-      if (!d.started) {
-        if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 3) return;
-        d.started = true;
+    if (!d.started) {
+      if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 3) return;
+      d.started = true;
+      if (d.type !== 'partition') {
+        if (d.multi && !d.wasSelected) onSelect(d.p.id, true);
         onMoveStart?.(d.p.id, d.ids);
       }
+    }
+    if (d.type !== 'partition') {
       pointerPreview(e);
       return;
     }
+    partitionDragPreview(e, d);
+  };
+  const partitionDragPreview = (e, d) => {
     const pos = point(e);
-    const ds = (pos.x - d.start.x) * d.w.tangent.x + (pos.y - d.start.y) * d.w.tangent.z;
-    try {
-      d.next = fitPartition({ ...d.p, s: Math.round((d.p.s + ds) / 10) * 10 }, b, project.rails);
-    } catch {
-      return;
-    }
-    const g = e.currentTarget;
-    const dx = (d.next.s - d.p.s) * d.w.tangent.x,
-      dz = (d.next.s - d.p.s) * d.w.tangent.z;
-    g.setAttribute('transform', `translate(${dx},${dz})`);
-    if (d.type === 'partition')
-      svg.current
-        .querySelectorAll(`[data-partition-owner="${d.p.id}"]`)
-        .forEach((el) => el.setAttribute('transform', `translate(${dx},${dz})`));
+    const scale = svg.current.getScreenCTM();
+    const rect = svg.current.getBoundingClientRect();
+    const inside =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+    const candidate = inside
+      ? { x: d.w.x + pos.x - d.start.x, z: d.w.z + pos.y - d.start.y }
+      : null;
+    const result = previewPartitionMove(
+      project,
+      d.p,
+      candidate,
+      16 / Math.hypot(scale.a, scale.b),
+      {
+        fine: e.altKey,
+        pointer: inside ? { x: pos.x, z: pos.y } : null,
+      },
+    );
+    onPartitionPreview?.({ ...result, source: 'plan', moving: true });
+    return result;
   };
   const up = (e) => {
     const d = drag.current;
-    if (d && d.type !== 'partition' && d.started && e.type === 'pointerup') pointerPreview(e);
+    if (!d) return;
+    if (d.type !== 'partition' && d.started && e.type === 'pointerup') pointerPreview(e);
     drag.current = null;
-    e.currentTarget.removeAttribute('transform');
-    if (d?.type === 'partition')
-      svg.current
-        .querySelectorAll('[data-partition-owner]')
-        .forEach((el) => el.removeAttribute('transform'));
-    if (d && d.type !== 'partition') {
+    if (d.type === 'partition') {
+      if (d.started && e.type === 'pointerup') {
+        const result = partitionDragPreview(e, d);
+        const next = result.partition;
+        if (result.valid && (next.railId !== d.p.railId || next.s !== d.p.s))
+          onPartitionMove(d.p.id, next);
+        if (!result.valid) onNotice?.(result.message);
+      }
+      onPartitionPreview?.(null);
+    } else {
       if (d.started && e.type === 'pointerup') {
         const p = d.preview?.placement;
         if (
@@ -299,9 +328,9 @@ export default function Plan({
         )
           onMoveGroup(d.p.id, p, d.ids);
         else if (!d.preview?.valid) onNotice?.(d.preview?.message || '移動を取り消しました');
-      }
+      } else if (!d.started && d.multi && e.type === 'pointerup') onSelect(d.p.id, true);
       onMoveEnd?.();
-    } else if (d?.next && e.type === 'pointerup') onPartitionMove(d.p.id, d.next);
+    }
   };
   const sceneObject = (object, ghost = false) => {
     const points = objectFootprint(object)
@@ -410,10 +439,10 @@ export default function Plan({
     return (
       <g
         data-placement-id={ghost ? undefined : p.id}
-        data-partition-owner={ghost ? undefined : w.partitionId}
         key={(ghost ? 'g' : '') + p.id}
         className={ghost ? 'ghost-art' : 'plan-art'}
         opacity={!ghost && movingPlacementIds.includes(p.id) ? 0.15 : undefined}
+        pointerEvents={ghost ? 'none' : undefined}
         onPointerDown={ghost ? undefined : (e) => down(e, p)}
         onContextMenu={
           ghost
@@ -440,12 +469,12 @@ export default function Plan({
         />
         {!ghost && (
           <line
-            x1={px - (w.tangent.x * a.width) / 2}
-            y1={pz - (w.tangent.z * a.width) / 2}
-            x2={px + (w.tangent.x * a.width) / 2}
-            y2={pz + (w.tangent.z * a.width) / 2}
+            x1={px - (w.tangent.x * a.width) / 2 + (w.partitionId ? w.normal.x * 440 : 0)}
+            y1={pz - (w.tangent.z * a.width) / 2 + (w.partitionId ? w.normal.z * 440 : 0)}
+            x2={px + (w.tangent.x * a.width) / 2 + (w.partitionId ? w.normal.x * 440 : 0)}
+            y2={pz + (w.tangent.z * a.width) / 2 + (w.partitionId ? w.normal.z * 440 : 0)}
             stroke="transparent"
-            strokeWidth={1000}
+            strokeWidth={w.partitionId ? 880 : 1000}
           >
             <title>
               {a.title} · 中心 {format(p.s)} mm · 下端 {format(p.bottom)} mm
@@ -505,7 +534,7 @@ export default function Plan({
         key={(ghost ? 'g' : '') + p.id}
         className={preview ? 'plan-partition-preview' : ghost ? 'ghost-part' : 'plan-partition'}
         data-partition-id={ghost || preview ? undefined : p.id}
-        pointerEvents={preview ? 'none' : undefined}
+        pointerEvents={ghost || preview ? 'none' : undefined}
         onPointerDown={ghost || preview ? undefined : (e) => downPart(e, p)}
         onContextMenu={
           ghost || preview
@@ -519,6 +548,7 @@ export default function Plan({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onLostPointerCapture={up}
       >
         <polygon
           points={coords}
@@ -682,6 +712,8 @@ export default function Plan({
       data-partition-preview-rail={partitionPreview?.partition?.railId || ''}
       data-partition-preview-s={partitionPreview?.partition?.s ?? ''}
       data-partition-preview-valid={String(partitionPreview?.valid === true)}
+      data-moving-artwork={String(!!movingPlacementId && !mini)}
+      data-moving-partition={String(!!partitionPreview?.moving && !mini)}
       data-camera-x={camera?.x}
       data-camera-z={camera?.z}
       ref={svg}
@@ -752,7 +784,7 @@ export default function Plan({
           fill="url(#grid-plan)"
         />
       )}
-      {showRails &&
+      {(showRails || partitionPreview?.moving) &&
         !mini &&
         project.rails.map((r) => (
           <line
@@ -764,11 +796,13 @@ export default function Plan({
             x2={r.x2}
             y2={r.z2}
             stroke={
-              placingPartition && partitionPreview?.partition?.railId === r.id
-                ? '#468950'
+              partitionPreview?.partition?.railId === r.id
+                ? partitionPreview.valid
+                  ? '#468950'
+                  : '#d14935'
                 : '#8ba879'
             }
-            strokeWidth={placingPartition ? '75' : '40'}
+            strokeWidth={placingPartition || partitionPreview?.moving ? '75' : '40'}
             strokeDasharray="180 130"
             opacity=".65"
           >
@@ -814,7 +848,7 @@ export default function Plan({
         </g>
       )}
       {compare?.partitions.map((p) => part(p, true))}
-      {layout.partitions.map((p) => part(p))}
+      {displayParts.map((p) => part(p))}
       {compare &&
         detectSteelLineFaces(compare.steelFrames || []).map((face) =>
           lineFace(face, compare, true),

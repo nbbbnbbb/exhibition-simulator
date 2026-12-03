@@ -205,8 +205,14 @@ try {
 
   await put(seed);
   await select(['p-1', 'p-4']);
-  await panel.getByRole('button', { name: '上端を揃える', exact: true }).click();
-  await page.locator('.toast').filter({ hasText: '同じ壁面' }).waitFor();
+  assert.equal(
+    await panel.getByRole('button', { name: '上端を揃える', exact: true }).isDisabled(),
+    true,
+  );
+  await page
+    .locator('.inspector')
+    .getByText(/複数の壁面を選択中/)
+    .waitFor();
   assert.deepEqual(await saved(), original);
   assert.equal(
     await page.getByRole('button', { name: '元に戻す', exact: true }).isDisabled(),

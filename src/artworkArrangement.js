@@ -28,7 +28,7 @@ export function arrangeArtworks(project, ids, options) {
   const wall = walls(project.building, layout.partitions, project.rails).find(
     (w) => w.id === selected[0].wallId && w.hangable,
   );
-  if (!wall) throw new Error('展示可能な壁面を選んでください');
+  if (!wall) throw new Error('選択した作品の壁面が見つかりません');
   const direction = Math.sign(wall.tangent.x * wall.normal.z - wall.tangent.z * wall.normal.x);
   const records = selected.map((p) => {
     const art = project.artworks.find((a) => a.id === p.artworkId);
@@ -41,6 +41,23 @@ export function arrangeArtworks(project, ids, options) {
     start: Math.min(...records.map((r) => r[axis] - size(r, axis) / 2)),
     end: Math.max(...records.map((r) => r[axis] + size(r, axis) / 2)),
   });
+  const limits = {
+    x: direction < 0 ? [-wall.length, 0] : [0, wall.length],
+    y: [-wall.height, 0],
+  };
+  const outside = () =>
+    new Error(`「${wall.name}」に収まりません。位置・すき間・列数を調整してください`);
+  // Integer s and bottom are stored in the project. Translate the computed
+  // arrangement by one common amount whenever its original anchor overflows.
+  function fitAxis(axis) {
+    const [min, max] = limits[axis];
+    const { start, end } = bounds(axis);
+    const low = Math.ceil(min - start),
+      high = Math.floor(max - end);
+    if (low > high) throw outside();
+    const offset = clamp(0, low, high);
+    for (const r of records) r[axis] += offset;
+  }
 
   if (options.mode === 'align') {
     const alignment = alignments[options.alignment];
@@ -48,12 +65,23 @@ export function arrangeArtworks(project, ids, options) {
     const [axis, fraction] = alignment;
     const { start, end } = bounds(axis);
     const target = start + (end - start) * fraction;
-    for (const r of records) r[axis] = target + (0.5 - fraction) * size(r, axis);
+    const [min, max] = limits[axis];
+    for (const r of records) {
+      const half = size(r, axis) / 2;
+      const step = axis === 'x' ? 0 : half;
+      const centre = target + (1 - 2 * fraction) * half;
+      const low = Math.ceil(min + half + step),
+        high = Math.floor(max - half + step);
+      if (low > high || centre < min + half || centre > max - half) throw outside();
+      r[axis] = clamp(mm(centre + step), low, high) - step;
+    }
   } else if (options.mode === 'distribute') {
     if (!['horizontal', 'vertical'].includes(options.axis))
       throw new Error('横方向または縦方向を選んでください');
     const axis = options.axis === 'vertical' ? 'y' : 'x';
     const sorted = [...records].sort((a, b) => a[axis] - b[axis]);
+    const first = sorted[0][axis],
+      last = sorted.at(-1)[axis];
     const start = sorted[0][axis] - size(sorted[0], axis) / 2;
     const end = sorted.at(-1)[axis] + size(sorted.at(-1), axis) / 2;
     const gap =
@@ -62,12 +90,31 @@ export function arrangeArtworks(project, ids, options) {
         : nonnegative(options.gap);
     if (gap < 0) throw new Error('作品が重なります。両端の距離を広げてください');
     let cursor = start;
-    for (const r of sorted) {
-      r[axis] = cursor + size(r, axis) / 2;
-      // A horizontal centre is an integer mm; round away from the previous
-      // work for fixed gaps so odd frame widths also permit a zero gap.
-      if (axis === 'x' && options.gap != null) r.x = Math.ceil(r.x);
-      cursor = r[axis] + size(r, axis) / 2 + gap;
+    for (const [i, r] of sorted.entries()) {
+      const centre = cursor + size(r, axis) / 2;
+      if (axis === 'x') {
+        const previous = sorted[i - 1];
+        r.x = previous
+          ? Math.max(
+              mm(centre),
+              Math.ceil(previous.x + (previous.art.width + r.art.width) / 2 + (options.gap ?? 0)),
+            )
+          : mm(centre);
+      } else {
+        r.y = mm(centre + r.art.height / 2) - r.art.height / 2;
+      }
+      cursor =
+        options.gap == null ? cursor + size(r, axis) + gap : r[axis] + size(r, axis) / 2 + gap;
+    }
+    if (options.gap != null) fitAxis(axis);
+    else if (axis === 'x' && sorted.at(-1).x > last) {
+      sorted.at(-1).x = last;
+      for (let i = sorted.length - 2; i >= 0; i--) {
+        const r = sorted[i],
+          next = sorted[i + 1];
+        r.x = Math.min(r.x, next.x - Math.ceil((r.art.width + next.art.width) / 2));
+      }
+      if (sorted[0].x < first) throw new Error('作品が重なります。両端の距離を広げてください');
     }
   } else if (options.mode === 'grid') {
     const { columns } = options;
@@ -88,17 +135,10 @@ export function arrangeArtworks(project, ids, options) {
       offsets.push(offsets[i - 1] + Math.ceil((widths[i - 1] + widths[i]) / 2 + gapX));
     const width = Math.ceil(offsets.at(-1) + widths.at(-1) / 2),
       height = heights.reduce((a, b) => a + b, 0) + gapY * (rows - 1);
-    if (width > wall.length || height > wall.height)
-      throw new Error('指定の列数・すき間では行列が壁面に収まりません');
     const bx = bounds('x'),
       by = bounds('y');
-    // Keep the selection's centre, translating the entire grid only to fit the wall.
-    const x = clamp(
-      mm((bx.start + bx.end - width) / 2),
-      direction < 0 ? -wall.length : 0,
-      (direction < 0 ? 0 : wall.length) - width,
-    );
-    let y = clamp((by.start + by.end - height) / 2, -wall.height, -height);
+    const x = mm((bx.start + bx.end - width) / 2);
+    let y = (by.start + by.end - height) / 2;
     const xs = offsets.map((offset) => x + offset);
     const ys = heights.map((h) => {
       const centre = y + h / 2;
@@ -107,8 +147,10 @@ export function arrangeArtworks(project, ids, options) {
     });
     records.forEach((r, i) => {
       r.x = xs[i % columns];
-      r.y = ys[Math.floor(i / columns)];
+      r.y = mm(ys[Math.floor(i / columns)] + r.art.height / 2) - r.art.height / 2;
     });
+    fitAxis('x');
+    fitAxis('y');
   } else {
     throw new Error('配置方法を選んでください');
   }
@@ -135,7 +177,7 @@ export function arrangeArtworks(project, ids, options) {
       q.bottom < 0 ||
       q.bottom + art.height > wall.height
     )
-      throw new Error('指定の配置では壁面に収まりません。位置・すき間・列数を調整してください');
+      throw outside();
     const problem = overlapProblem(project, q, nextLayout);
     if (problem) throw new Error(problem);
   }

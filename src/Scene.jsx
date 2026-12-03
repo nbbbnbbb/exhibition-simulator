@@ -11,13 +11,14 @@ import {
   previewArtworkAddition,
   artworkBatchDimensions,
   previewMove,
+  placementImage,
 } from './artworkPlacement.js';
 import { clearArtworkLabel, updateArtworkLabels } from './artworkLabels3D.js';
 import { createArtworkOverlayPreview } from './artworkOverlayPreview.js';
 import { pickContextObject } from './objectPicking.js';
 import { makeSceneObject } from './SceneObjects3D.js';
 import { validateSceneObject, objectFootprint } from './sceneObjects.js';
-import { pickPartitionRail, previewPartition } from './partitionPlacement.js';
+import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
 import { makeSteelFrame } from './SteelFrames3D.js';
 import { makeSteelLineFace } from './SteelLineFaces3D.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
@@ -40,7 +41,7 @@ import {
   polygon,
   positionOnWall,
   isWalkable,
-  fitPartition,
+  partitionFaces,
   partitionGeometry,
 } from './domain.js';
 
@@ -813,19 +814,16 @@ export const Scene = forwardRef(function Scene(
       if (JSON.stringify(result) !== JSON.stringify(c.placementPreview)) c.onPreview?.(result);
       return result;
     }
-    function partitionPointer(ev) {
-      const c = current.current;
-      if (!c.placingPartition) return null;
-      cast(ev);
-      e.lastPartitionPointer = { clientX: ev.clientX, clientY: ev.clientY, altKey: ev.altKey };
+    function floorRailAtPointer(tolerance) {
+      const { rails } = current.current.project;
       const rect = renderer.domElement.getBoundingClientRect();
       const floor = new THREE.Vector3();
       let candidate = null;
       if (ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floor)) {
-        for (const rail of c.project.rails) {
+        for (const rail of rails) {
           const hit = pickPartitionRail([rail], { x: floor.x * 1000, z: floor.z * 1000 }, Infinity);
           if (!hit) continue;
-          const g = partitionGeometry({ railId: hit.railId, s: hit.s }, c.project.rails);
+          const g = partitionGeometry(hit, rails);
           const projected = new THREE.Vector3(m(g.x), 0, m(g.z)).project(camera);
           const distance = Math.hypot(
             ((projected.x - pointer.x) * rect.width) / 2,
@@ -834,13 +832,23 @@ export const Scene = forwardRef(function Scene(
           if (
             projected.z >= -1 &&
             projected.z <= 1 &&
-            distance <= 16 &&
+            distance <= tolerance &&
             (!candidate || distance < candidate.distance)
           )
-            candidate = { ...hit, distance };
+            candidate = { ...hit, x: g.x, z: g.z, distance };
         }
       }
-      const result = { ...previewPartition(c.project, candidate, ev.altKey), source: 'three' };
+      return candidate;
+    }
+    function partitionPointer(ev) {
+      const c = current.current;
+      if (!c.placingPartition) return null;
+      cast(ev);
+      e.lastPartitionPointer = { clientX: ev.clientX, clientY: ev.clientY, altKey: ev.altKey };
+      const result = {
+        ...previewPartition(c.project, floorRailAtPointer(16), ev.altKey),
+        source: 'three',
+      };
       if (JSON.stringify(result) !== JSON.stringify(c.partitionPreview))
         c.onPartitionPreview?.(result);
       return result;
@@ -1056,36 +1064,29 @@ export const Scene = forwardRef(function Scene(
           c.project.rails,
         ).find((w) => w.id === p.wallId);
         const a = c.project.artworks.find((a) => a.id === p.artworkId);
-        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-          c.onSelect(id, true);
-          ev.stopImmediatePropagation();
-          return;
-        }
-        const ids = c.selected.includes(id) ? [...c.selected] : [id];
-        if (!c.selected.includes(id)) c.onSelect(id);
+        const multi = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+        const wasSelected = c.selected.includes(id);
+        const ids = wasSelected ? [...c.selected] : multi ? [...c.selected, id] : [id];
+        if (!wasSelected && !multi) c.onSelect(id);
         const plane = new THREE.Plane(
           new THREE.Vector3(w.normal.x, 0, w.normal.z),
           -(w.normal.x * m(w.start.x) + w.normal.z * m(w.start.z)),
         );
-        const point = new THREE.Vector3();
-        ray.ray.intersectPlane(plane, point);
+        const grab = ray.ray.intersectPlane(plane, new THREE.Vector3()) || hit.point;
         drag = {
           type: 'artwork',
           id,
           ids,
           p,
-          w,
           a,
-          plane,
-          start: point.clone(),
+          multi,
+          wasSelected,
           startClient: { x: ev.clientX, y: ev.clientY },
           grabX:
-            (hit.point.x * 1000 - w.start.x - w.tangent.x * p.s) * w.normal.z -
-            (hit.point.z * 1000 - w.start.z - w.tangent.z * p.s) * w.normal.x,
-          grabY: hit.point.y * 1000 - p.bottom - a.height / 2,
+            (grab.x * 1000 - w.start.x - w.tangent.x * p.s) * w.normal.z -
+            (grab.z * 1000 - w.start.z - w.tangent.z * p.s) * w.normal.x,
+          grabY: grab.y * 1000 - p.bottom - a.height / 2,
           started: false,
-          next: p,
-          group: artGroup.children.find((g) => g.userData.placementId === id),
         };
         controls.enabled = false;
         renderer.domElement.setPointerCapture(ev.pointerId);
@@ -1097,17 +1098,24 @@ export const Scene = forwardRef(function Scene(
           renderer.domElement.focus();
           return;
         }
-        if (!wallHit) return;
+        if (!wallHit || (occluder && wallHit.distance > occluder.distance + 0.002)) return;
         const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId),
           p = layout.partitions.find((p) => p.id === wallHit.object.userData.partitionId);
         c.onSelectPartition(p.id);
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-          camera.getWorldDirection(new THREE.Vector3()),
+          Math.abs(ray.ray.direction.y) < 0.1
+            ? camera.getWorldDirection(new THREE.Vector3())
+            : new THREE.Vector3(0, 1, 0),
           wallHit.point,
         );
-        const start = new THREE.Vector3();
-        ray.ray.intersectPlane(plane, start);
-        drag = { type: 'partition', id: p.id, p, plane, start, next: p };
+        drag = {
+          type: 'partition',
+          id: p.id,
+          p,
+          plane,
+          start: wallHit.point,
+          startClient: { x: ev.clientX, y: ev.clientY },
+        };
         controls.enabled = false;
         renderer.domElement.setPointerCapture(ev.pointerId);
         ev.stopImmediatePropagation();
@@ -1153,9 +1161,20 @@ export const Scene = forwardRef(function Scene(
           if (Math.hypot(ev.clientX - drag.startClient.x, ev.clientY - drag.startClient.y) < 3)
             return;
           drag.started = true;
+          if (drag.multi && !drag.wasSelected) current.current.onSelect(drag.id, true);
           current.current.onMoveStart?.(drag.id, drag.ids);
         }
         pointerPreview(ev);
+        return;
+      }
+      if (drag.type === 'partition') {
+        if (
+          !drag.started &&
+          Math.hypot(ev.clientX - drag.startClient.x, ev.clientY - drag.startClient.y) < 3
+        )
+          return;
+        drag.started = true;
+        partitionDragPreview(ev, drag);
         return;
       }
       renderer.shadowMap.needsUpdate = true;
@@ -1183,41 +1202,52 @@ export const Scene = forwardRef(function Scene(
         } catch {}
         return;
       }
-      if (drag.type === 'partition') {
-        const c = current.current,
-          g = partitionGeometry(drag.p, c.project.rails);
-        const ds =
-          (point.x - drag.start.x) * g.tangent.x * 1000 +
-          (point.z - drag.start.z) * g.tangent.z * 1000;
-        try {
-          const next = fitPartition(
-            { ...drag.p, s: Math.round((drag.p.s + ds) / 10) * 10 },
-            c.project.building,
-            c.project.rails,
-          );
-          drag.next = next;
-          const ng = partitionGeometry(next, c.project.rails),
-            dx = m(ng.x - g.x),
-            dz = m(ng.z - g.z);
-          const mesh = world.children.find((o) => o.userData.partitionId === next.id);
-          if (mesh) {
-            mesh.position.x = m(ng.x);
-            mesh.position.z = m(ng.z);
-          }
-          const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId),
-            ws = walls(c.project.building, layout.partitions, c.project.rails);
-          for (const p of layout.placements.filter((p) =>
-            p.wallId.startsWith(`partition:${next.id}:`),
-          )) {
-            const art = c.project.artworks.find((a) => a.id === p.artworkId),
-              w = ws.find((w) => w.id === p.wallId),
-              pos = positionOnWall(w, p.s, p.bottom, art),
-              group = artGroup.children.find((o) => o.userData.placementId === p.id);
-            group?.position.set(m(pos.x) + dx, m(pos.y), m(pos.z) + dz);
-          }
-        } catch {}
-        return;
+    }
+    function showPartitionAt(partition) {
+      const { project } = current.current;
+      const g = partitionGeometry(partition, project.rails);
+      const mesh = world.children.find((o) => o.userData.partitionId === partition.id);
+      if (mesh) {
+        mesh.position.set(m(g.x), m(partition.height / 2), m(g.z));
+        mesh.rotation.y = g.rotation;
       }
+      const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
+      for (const wall of partitionFaces(partition, project.rails)) {
+        for (const p of layout.placements.filter((p) => p.wallId === wall.id)) {
+          const art = project.artworks.find((a) => a.id === p.artworkId);
+          const pos = positionOnWall(wall, p.s, p.bottom, art);
+          const group = artGroup.children.find((o) => o.userData.placementId === p.id);
+          if (!group) continue;
+          group.position.set(m(pos.x), m(pos.y), m(pos.z));
+          group.rotation.y = pos.rotation;
+        }
+      }
+      renderer.shadowMap.needsUpdate = true;
+    }
+    function partitionDragPreview(ev, d) {
+      const c = current.current;
+      cast(ev);
+      const inside = Math.abs(pointer.x) <= 1 && Math.abs(pointer.y) <= 1;
+      const point = inside && ray.ray.intersectPlane(d.plane, new THREE.Vector3());
+      const origin = partitionGeometry(d.p, c.project.rails);
+      const candidate = point
+        ? { x: origin.x + (point.x - d.start.x) * 1000, z: origin.z + (point.z - d.start.z) * 1000 }
+        : null;
+      const tolerance =
+        (32 *
+          d.start.distanceTo(camera.position) *
+          Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) *
+          1000) /
+        renderer.domElement.clientHeight;
+      const floorRail = inside && floorRailAtPointer(8);
+      const result = previewPartitionMove(c.project, d.p, floorRail || candidate, tolerance, {
+        fine: ev.altKey,
+      });
+      showPartitionAt(result.valid ? result.partition : d.p);
+      const preview = { ...result, source: 'three', moving: true };
+      if (JSON.stringify(preview) !== JSON.stringify(c.partitionPreview))
+        c.onPartitionPreview?.(preview);
+      return result;
     }
     function up(ev) {
       looking = false;
@@ -1247,7 +1277,7 @@ export const Scene = forwardRef(function Scene(
               current.current.onMoveGroup(d.id, p, d.ids);
             else if (!d.preview?.valid)
               current.current.onNotice(d.preview?.message || '移動を取り消しました');
-          }
+          } else if (d.multi && ev?.type === 'pointerup') current.current.onSelect(d.id, true);
           current.current.onMoveEnd?.();
         } else if (d.type === 'steel' || d.type === 'scene-object') {
           const mesh = world.children.find(
@@ -1259,21 +1289,25 @@ export const Scene = forwardRef(function Scene(
             (d.type === 'scene-object'
               ? current.current.onSceneObjectMove
               : current.current.onSteelFrameMove)?.(d.id, { x: d.next.x, z: d.next.z });
-        } else if (ev?.type === 'pointerup' && d.next.s !== d.p.s)
-          current.current.onPartitionMove(d.id, d.next);
+        } else if (d.started) {
+          const c = current.current;
+          const result = ev?.type === 'pointerup' && partitionDragPreview(ev, d);
+          showPartitionAt(d.p);
+          c.onPartitionPreview?.(null);
+          if (
+            result?.valid &&
+            (result.partition.railId !== d.p.railId || result.partition.s !== d.p.s)
+          )
+            c.onPartitionMove(d.id, result.partition);
+          if (result && !result.valid) c.onNotice(result.message);
+        }
       }
     }
     e.cancelArtworkDrag = () => {
       if (drag?.type === 'artwork') up();
     };
     e.cancelObjectDrag = () => {
-      if (
-        drag?.type === 'artwork' ||
-        drag?.type === 'steel' ||
-        drag?.type === 'scene-object' ||
-        drag?.type === 'workplane'
-      )
-        up();
+      if (drag) up();
       if (planeControls.dragging) {
         e.cancelingPlane = true;
         planeControls.reset();
@@ -1402,7 +1436,17 @@ export const Scene = forwardRef(function Scene(
         );
       }
       gridHelper.visible = c.grid && c.mode !== 'walk' && !renderer.xr.isPresenting;
-      floorLines.visible = c.showRails;
+      floorLines.visible = c.showRails || !!c.partitionPreview?.moving;
+      if (floorLines.visible) {
+        const target = c.partitionPreview?.partition?.railId;
+        for (const line of floorLines.children) {
+          const active = line.userData.railId === target;
+          line.material.color.set(
+            active ? (c.partitionPreview.valid ? '#468950' : '#d14935') : '#718a62',
+          );
+          line.material.opacity = active ? 1 : 0.6;
+        }
+      }
       if (
         e.beamsGroup?.visible !== c.displaySettings.beams ||
         e.mezzanineGroup?.visible !== c.displaySettings.mezzanine
@@ -1417,8 +1461,11 @@ export const Scene = forwardRef(function Scene(
         host.current.dataset.showBeams = String(e.beamsGroup?.visible);
         host.current.dataset.showMezzanine = String(e.mezzanineGroup?.visible);
         host.current.dataset.showLightingRails = String(c.displaySettings.lightingRails);
-        host.current.dataset.floorLines = String(c.showRails);
-        host.current.dataset.floorLineCount = String(c.showRails ? floorLines.children.length : 0);
+        host.current.dataset.floorLines = String(floorLines.visible);
+        host.current.dataset.floorLineCount = String(
+          floorLines.visible ? floorLines.children.length : 0,
+        );
+        host.current.dataset.movingPartition = String(!!c.partitionPreview?.moving);
       }
       if (renderer.xr.isPresenting) {
         ceiling.visible = true;
@@ -1619,14 +1666,15 @@ export const Scene = forwardRef(function Scene(
     e.artworkSurfaces.clear();
     clear(e.artGroup);
     clear(e.ghostGroup);
+    const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
     const used = new Set(project.artworks.map((a) => a.image));
+    for (const p of layout.placements) if (p.image) used.add(p.image);
     for (const [key, texture] of e.textures)
       if (!used.has(key)) {
         texture.dispose();
         e.textures.delete(key);
       }
     const b = project.building;
-    const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
     const ws = walls(b, layout.partitions, project.rails);
     const material = (color, options = {}) =>
       new THREE.MeshStandardMaterial({ color, roughness: 0.86, ...options });
@@ -1725,6 +1773,7 @@ export const Scene = forwardRef(function Scene(
         );
         line.computeLineDistances();
         line.userData.editorOnly = true;
+        line.userData.railId = r.id;
         line.castShadow = false;
         line.receiveShadow = false;
         e.floorLines.add(line);
@@ -1930,18 +1979,19 @@ export const Scene = forwardRef(function Scene(
       frame.userData.placementId = p.id;
       frame.castShadow = true;
       g.add(frame);
-      let tex = e.textures.get(a.image);
-      if (a.image && !tex) {
-        tex = e.loader.load(a.image);
+      const source = placementImage(p, a);
+      let tex = e.textures.get(source);
+      if (source && !tex) {
+        tex = e.loader.load(source);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = Math.min(8, e.renderer.capabilities.getMaxAnisotropy());
-        e.textures.set(a.image, tex);
+        e.textures.set(source, tex);
       }
       const image = new THREE.Mesh(
         new THREE.PlaneGeometry(faceWidth, faceHeight),
         new THREE.MeshStandardMaterial({
           map: tex || null,
-          color: a.image ? '#ffffff' : '#eee9de',
+          color: source ? '#ffffff' : '#eee9de',
           roughness: 0.95,
           metalness: 0,
         }),
@@ -2190,11 +2240,12 @@ export const Scene = forwardRef(function Scene(
           depthWrite: false,
         }),
       );
-      let texture = e.textures.get(art.image);
-      if (art.image && !texture) {
-        texture = e.loader.load(art.image);
+      const source = placementImage(p, art);
+      let texture = e.textures.get(source);
+      if (source && !texture) {
+        texture = e.loader.load(source);
         texture.colorSpace = THREE.SRGBColorSpace;
-        e.textures.set(art.image, texture);
+        e.textures.set(source, texture);
       }
       const image = new THREE.Mesh(
         new THREE.PlaneGeometry(m(art.width), m(art.height)),

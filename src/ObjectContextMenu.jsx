@@ -12,6 +12,7 @@ export default function ObjectContextMenu({
   onClose,
   onInfo,
   onDelete,
+  onDeleteMountedWall,
 }) {
   const root = useRef();
   const [position, setPosition] = useState({ x: target.x, y: target.y });
@@ -130,6 +131,11 @@ export default function ObjectContextMenu({
       <button role="menuitem" className="context-delete" onClick={onDelete}>
         {deleteLabel}
       </button>
+      {onDeleteMountedWall && (
+        <button role="menuitem" className="context-delete" onClick={onDeleteMountedWall}>
+          この作品が掛かっている可動壁を削除
+        </button>
+      )}
     </div>
   );
 }

@@ -128,6 +128,28 @@ try {
     'plan: auto-select vertical rail, fit wall at endpoint, reject off-line click, Escape cancels',
   );
 
+  const placed = parts(await storedProject(page))[0];
+  const beginMove = async () => {
+    await pointOnPlan(page, placed.s, rail.z1);
+    await page.mouse.down();
+    await pointOnPlan(page, vertical.x1, rail.z1 + 2200);
+  };
+  await beginMove();
+  await page.getByText('可動壁を移動中', { exact: true }).waitFor();
+  const plan = page.locator('.plan-panel .plan-svg');
+  assert.equal(await plan.getAttribute('data-partition-preview-rail'), vertical.id);
+  assert.equal(await plan.locator('.partition-floor-line').count(), project.rails.length);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(parts(await storedProject(page)), [placed]);
+  await beginMove();
+  await page.mouse.up();
+  saved = await waitProject(page, (p) => parts(p)[0]?.railId === vertical.id);
+  assert.equal(parts(saved)[0].id, placed.id);
+  await undo();
+  await waitProject(page, (p) => parts(p)[0]?.railId === rail.id);
+  check('plan: temporary line guides, cancel, move to a perpendicular rail and undo');
+
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await start();
   await at3D(project, 5700, rail.z1);
@@ -172,6 +194,7 @@ try {
     buffer: Buffer.from(JSON.stringify(invalid)),
   });
   await waitProject(page, (p) => p.name === invalid.name);
+  await page.getByRole('button', { name: '平面', exact: true }).click();
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
   await start();
   await pointOnPlan(page, 4200, rail.z1, true);

@@ -271,3 +271,33 @@ test('選択内の衝突と未選択作品への衝突を、途中の変更を�
     });
   assert.throws(() => apply(project, { mode: 'distribute', axis: 'vertical' }), /両端の距離/);
 });
+
+test('壁端を越える指定間隔は実際の可動壁の表裏に全体をずらして収める', () => {
+  for (const face of ['front', 'back']) {
+    const wallId = `partition:part:${face}`;
+    const project = fixture(wallId);
+    const layout = project.layouts[0];
+    layout.partitions.push({
+      id: 'part',
+      name: '検証壁',
+      railId: 'rail-cross-3',
+      s: 3300,
+      width: 3000,
+      height: 2000,
+      thickness: 200,
+    });
+    layout.placements = layout.placements.slice(0, 2);
+    const offset = face === 'front' ? -1 : 1;
+    layout.placements[0].s = offset === 1 ? 1400 : 1600;
+    layout.placements[1].s = offset === 1 ? 2600 : 400;
+    const result = apply(
+      project,
+      { mode: 'distribute', axis: 'horizontal', gap: 800 },
+      ids.slice(0, 2),
+    );
+    assert.equal(offset * (result[1].s - result[0].s), 1600);
+    assert.equal(result[1].s, offset === 1 ? 2700 : 300);
+    assert.ok(result.every((p) => p.wallId === wallId));
+    assert.deepEqual(layoutIssues(project, { ...layout, placements: result }), []);
+  }
+});

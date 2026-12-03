@@ -165,7 +165,7 @@ export function PartitionInspector({
           </strong>
         </div>
         <p className="field-note">
-          平面図・3Dで壁をドラッグして移動できます。方向は選択した配置ラインに従います。
+          平面図・3Dで壁をドラッグし、移動先の配置ラインに重ねて離します。右クリックで壁を削除できます。
         </p>
       </div>
       <div className="inspector-section">

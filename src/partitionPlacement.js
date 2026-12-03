@@ -44,3 +44,33 @@ export function previewPartition(project, candidate, fine = false) {
     return { partition, valid: false, message: error.message };
   }
 }
+
+export function previewPartitionMove(
+  project,
+  partition,
+  point,
+  tolerance,
+  { fine = false, pointer } = {},
+) {
+  const pointed = pickPartitionRail(project.rails, pointer, tolerance);
+  const rail = pointed
+    ? pickPartitionRail(
+        project.rails.filter((r) => r.id === pointed.railId),
+        point,
+        Infinity,
+      )
+    : pickPartitionRail(project.rails, point, tolerance);
+  if (!rail)
+    return { partition: null, valid: false, message: '可動壁を配置ラインに重ねてください' };
+  const step = fine ? 1 : 10;
+  const next = { ...partition, railId: rail.railId, s: Math.round(rail.s / step) * step };
+  try {
+    return {
+      partition: fitPartition(next, project.building, project.rails),
+      valid: true,
+      message: '',
+    };
+  } catch (error) {
+    return { partition: next, valid: false, message: error.message };
+  }
+}
