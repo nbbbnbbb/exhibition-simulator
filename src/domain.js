@@ -617,7 +617,11 @@ export function validateProject(d) {
         !Number.isInteger(p.s) ||
         !Number.isInteger(p.bottom) ||
         Math.abs(p.s) > 1000000 ||
-        Math.abs(p.bottom) > 100000
+        Math.abs(p.bottom) > 100000 ||
+        (p.image !== undefined &&
+          (typeof p.image !== 'string' ||
+            p.image.length > 12000000 ||
+            !/^data:image\/(png|jpeg|webp);base64,/.test(p.image)))
       )
         throw new Error('配置データが不正です');
   }

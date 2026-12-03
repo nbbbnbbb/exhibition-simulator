@@ -27,8 +27,22 @@ export function usePlanWindow(onBlocked) {
     const copyStyles = () => {
       styles.splice(0).forEach((node) => node.remove());
       document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
-        const copy = node.cloneNode(true);
-        if (node.tagName === 'LINK') copy.href = node.href;
+        let copy = node.cloneNode(true);
+        if (node.tagName === 'LINK') {
+          try {
+            const rules = node.sheet?.cssRules;
+            if (rules) {
+              // A loaded sheet can be applied immediately in the blank window.
+              copy = popup.document.createElement('style');
+              copy.media = node.media;
+              copy.textContent = Array.from(rules, (rule) => rule.cssText).join('\n');
+            } else {
+              copy.href = node.href;
+            }
+          } catch {
+            copy.href = node.href;
+          }
+        }
         popup.document.head.append(copy);
         styles.push(copy);
       });
@@ -235,7 +249,15 @@ export default function PlanWindow({ popup, planProps, onUndo, onRedo, canUndo, 
         <Plan {...planProps} viewTransform={view} />
       </div>
       <footer className="plan-window-footer">
-        ホイールでズーム · 背景ドラッグ / Space＋ドラッグでパン · 作品はドラッグで移動
+        {planProps.partitionPreview?.moving
+          ? planProps.partitionPreview.message ||
+            `${planProps.project.rails.find((r) => r.id === planProps.partitionPreview.partition.railId)?.name} · 離して確定 · Escで中止`
+          : planProps.movingPlacementIds.length > 0
+            ? planProps.placementPreview?.message ||
+              `${planProps.movingPlacementIds.length}点を移動中 · 離して確定 · Escで中止`
+            : planProps.selected.length > 1
+              ? `${planProps.selected.length}点を選択中 · 選択中の作品をドラッグしてまとめて移動`
+              : 'ホイールでズーム · 背景ドラッグ / Space＋ドラッグでパン'}
         <span>メイン画面と連動</span>
       </footer>
     </main>

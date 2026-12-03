@@ -167,7 +167,10 @@ try {
   await waitProject(page, (p) => p.artworks.length >= 4);
   await put();
   await select();
+  await page.getByText('2点をまとめて移動', { exact: true }).waitFor();
+  await page.keyboard.down('Shift');
   await beginPlan(100, 10000, 100, 13000);
+  await page.keyboard.up('Shift');
   let pending = await preview();
   assert.equal(pending.count, 2);
   assert.equal(pending.valid, true);
@@ -186,7 +189,7 @@ try {
   );
   await page.getByRole('button', { name: 'やり直す', exact: true }).click();
   await waitPlacements((p) => p[0].s === 13000 && p[1].s === 15000);
-  checked('plan: selection retained, all previews, no preview saves, one-step undo/redo');
+  checked('plan: visible group guidance, Shift-drag retains selection, previews, one-step undo/redo');
 
   await beginPlan(100, 13000, seed.building.mainWidth - 100, 24000);
   pending = await preview();

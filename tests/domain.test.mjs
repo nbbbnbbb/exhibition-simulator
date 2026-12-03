@@ -133,6 +133,19 @@ test('JSONラウンドトリップ・不正値・壊れた参照を検証する'
     assert.throws(() => validateProject(d));
   }
 });
+
+test('配置ごとの画像をJSONで保持し、外部画像やSVGの指定を拒否する', () => {
+  const project = createProject();
+  const [placement, other] = project.layouts[0].placements;
+  placement.image = 'data:image/jpeg;base64,AA==';
+  const restored = validateProject(JSON.parse(JSON.stringify(project)));
+  assert.equal(restored.layouts[0].placements[0].image, placement.image);
+  assert.equal(restored.layouts[0].placements[1].image, other.image);
+  for (const image of ['https://example.invalid/art.png', 'data:image/svg+xml;base64,AA==']) {
+    placement.image = image;
+    assert.throws(() => validateProject(project), /配置データが不正/);
+  }
+});
 const partition = () => ({
   id: 'movable-1',
   name: '可動壁 01',

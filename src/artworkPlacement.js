@@ -2,6 +2,8 @@ import { walls, fitPlacement, inFloor, clamp, mm } from './domain.js';
 import { inventoryProblem, quantityLimit, placedCount, placementProblem } from './catalog.js';
 
 const active = (project) => project.layouts.find((l) => l.id === project.activeLayoutId);
+export const placementImage = (placement, artwork) => placement?.image ?? artwork.image;
+
 export function overlapProblem(project, placement, layout = active(project)) {
   const art = project.artworks.find((a) => a.id === placement.artworkId);
   for (const other of layout.placements) {

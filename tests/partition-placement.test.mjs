@@ -1,7 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProject, partitionGeometry } from '../src/domain.js';
-import { pickPartitionRail, previewPartition } from '../src/partitionPlacement.js';
+import {
+  pickPartitionRail,
+  previewPartition,
+  previewPartitionMove,
+} from '../src/partitionPlacement.js';
+
+test('別ラインに移すプレビューは壁のID・実寸を維持し、ライン外では確定できない', () => {
+  const project = createProject();
+  const initial = previewPartition(project, { railId: 'rail-cross-3', s: 3200 }).partition;
+  const vertical = project.rails.find((r) => r.id === 'rail-centre');
+  const point = { x: vertical.x1, z: vertical.z1 + 4803 };
+  const result = previewPartitionMove(project, initial, point, 20, { fine: true });
+  assert.deepEqual(result, {
+    partition: { ...initial, railId: vertical.id, s: 4803 },
+    valid: true,
+    message: '',
+  });
+  assert.equal(initial.railId, 'rail-cross-3');
+  assert.deepEqual(
+    previewPartitionMove(project, initial, { ...point, x: point.x + 1250 }, 20, {
+      fine: true,
+      pointer: point,
+    }),
+    result,
+  );
+  assert.equal(previewPartitionMove(project, initial, { x: -10000, z: 0 }, 20).valid, false);
+});
 
 test('指したラインを距離で選び、水平・垂直・反転ラインの起点距離を求める', () => {
   const rails = [
