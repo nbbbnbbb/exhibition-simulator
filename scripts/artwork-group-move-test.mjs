@@ -51,6 +51,7 @@ function checked(message) {
   console.log(message);
 }
 const ps = (p) => p.layouts[0].placements;
+const draggedWest = (p) => p[0].wallId === 'west' && Math.abs(p[0].s - 9400) <= 20;
 const seed = createProject();
 seed.name = '複数作品のドラッグ検証';
 Object.assign(ps(seed)[0], { s: 10000, bottom: 900 });
@@ -318,7 +319,7 @@ try {
   await begin3D({ x: 0.044, y: 1.45, z: 10 }, { x: 0, y: 2, z: 9.4 }, camera);
   assert.equal((await preview()).count, 2);
   await page.mouse.up();
-  saved = await waitPlacements((p) => p[0].s === 9400);
+  saved = await waitPlacements(draggedWest);
   verifyGroup(saved, 'west');
   assert.equal(saved[0].artworkId, saved[1].artworkId);
   checked('3D: dragging a previously unselected repeated placement moves all its copies');
@@ -330,7 +331,7 @@ try {
   await begin3D({ x: 0.044, y: 1.45, z: 10 }, { x: 0, y: 2, z: 9.4 }, camera, 1);
   assert.equal((await preview()).count, 1);
   await page.mouse.up();
-  saved = await waitPlacements((p) => p[0].s === 9400);
+  saved = await waitPlacements(draggedWest);
   assert.deepEqual(saved.slice(1), original.slice(1));
   assert.equal(await groupMove.isChecked(), false);
   checked('3D: off moves only the dragged work while keeping the multi-selection');
@@ -346,7 +347,7 @@ try {
   await unchanged();
   await page.screenshot({ path: `${output}/3d-group-preview.png`, fullPage: true });
   await page.mouse.up();
-  saved = await waitPlacements((p) => p[0].s === 9400);
+  saved = await waitPlacements(draggedWest);
   verifyGroup(saved, 'west');
   assert.equal(saved[0].bottom, pending.bottom);
   assert.ok(

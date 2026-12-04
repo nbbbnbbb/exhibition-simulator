@@ -43,6 +43,8 @@ try {
   await page.getByRole('button', { name: '変更を保存', exact: true }).click();
   await waitProject(page, (p) => p.artworks[0].quantity === 3);
   checks.push('quantity field and unique-work addition disabled at 1/1');
+  await page.getByRole('button', { name: '平面', exact: true }).click();
+  await pointOnPlan(page, 100, 6000, true);
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
   await settle();
