@@ -309,7 +309,8 @@ try {
   await page.getByRole('spinbutton', { name: '高さ', exact: true }).fill('400');
   const margin = (edge) => page.getByRole('spinbutton', { name: `${edge}（mm）`, exact: true });
   const sync = page.getByRole('checkbox', { name: '上下左右を同期' });
-  const marginColor = page.getByLabel('余白の色', { exact: true });
+  const marginColor = page.locator('.intake-color-hex');
+  const openPalette = () => page.locator('.intake-color-picker summary').click();
   await margin('上').fill('30');
   await margin('右').fill('50');
   await sync.check();
@@ -329,7 +330,18 @@ try {
     true,
   );
   await margin('右').fill('50');
-  await marginColor.fill('#8a6543');
+  await openPalette();
+  const palette = page.getByRole('group', { name: 'HSVカラーパレット' });
+  await palette.getByRole('slider', { name: '色相' }).fill('30');
+  const plane = palette.locator('.intake-color-plane');
+  await plane.scrollIntoViewIfNeeded();
+  const area = await plane.boundingBox();
+  await page.mouse.move(area.x + area.width * 0.3, area.y + area.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.5, area.y + area.height * 0.2, { steps: 3 });
+  await page.mouse.up();
+  assert.equal(await palette.getByRole('slider', { name: '彩度' }).inputValue(), '50');
+  assert.equal(await palette.getByRole('slider', { name: '明度' }).inputValue(), '80');
   const preview = await page.locator('.intake-crop-face').evaluate((face) => {
     const outer = face.getBoundingClientRect();
     const inner = face.querySelector('canvas').getBoundingClientRect();
@@ -343,7 +355,7 @@ try {
       ].map(Math.round),
     };
   });
-  assert.deepEqual(preview, { color: 'rgb(138, 101, 67)', edges: [25, 50, 25, 25] });
+  assert.deepEqual(preview, { color: 'rgb(204, 153, 102)', edges: [25, 50, 25, 25] });
   await page.getByRole('img', { name: '作品画像プレビュー', exact: true }).waitFor();
   await page.getByRole('button', { name: '変更を保存', exact: true }).click();
   await waitSaved((p) => cropArt(p)?.image !== secondCrop);
@@ -357,7 +369,7 @@ try {
     right: 50,
     bottom: 25,
     left: 25,
-    color: '#8a6543',
+    color: '#cc9966',
     synced: false,
   });
   await page.reload({ waitUntil: 'networkidle' });
@@ -368,8 +380,10 @@ try {
   );
   await page.getByRole('button', { name: '画像をトリミング', exact: true }).click();
   assert.equal(await margin('右').inputValue(), '50');
-  assert.equal(await marginColor.inputValue(), '#8a6543');
-  await marginColor.fill('#ffffff');
+  assert.equal(await marginColor.textContent(), '#cc9966');
+  await openPalette();
+  await palette.getByRole('slider', { name: '彩度' }).fill('0');
+  await palette.getByRole('slider', { name: '明度' }).fill('100');
   await page.getByRole('button', { name: '変更を保存', exact: true }).click();
   await waitSaved((p) => cropArt(p)?.imageMargins.color === '#ffffff');
   assert.equal(cropArt(await stored()).image, corrected);
@@ -399,7 +413,7 @@ try {
       'deletion persists',
       'project export',
       'rectangle crop, four-point correction of a saved image, cancel and persist after reload',
-      'physical margin preview, synchronized inputs, color and margin-only edits',
+      'physical margin preview, synchronized inputs, HSV palette and margin-only edits',
       'mobile overflow',
     ],
     browserErrors: errors,
