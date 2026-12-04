@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { silhouetteFor } from './sceneObjects.js';
+import { screenPanels, silhouetteFor } from './sceneObjects.js';
 
 // Coordinates are in metres; the group origin is the object's bottom centre.
 export function makeSceneObject(object, selected = false, ghost = false) {
@@ -35,6 +35,11 @@ export function makeSceneObject(object, selected = false, ghost = false) {
       s.points.map(([x, y]) => new THREE.Vector2((x - s.aspect / 2) * h, (1 - y) * h)),
     );
     add(new THREE.ShapeGeometry(shape));
+  } else if (object.kind === 'folding-screen') {
+    for (const panel of screenPanels(object)) {
+      const mesh = add(new THREE.BoxGeometry(w, h, d), [panel.x / 1000, h / 2, 0]);
+      mesh.rotation.y = (panel.rotation * Math.PI) / 180;
+    }
   } else if (object.kind === 'plane') {
     const mesh = add(new THREE.PlaneGeometry(w, object.orientation === 'horizontal' ? d : h), [
       0,

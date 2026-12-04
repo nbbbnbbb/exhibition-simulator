@@ -18,7 +18,13 @@ import ArtworkDetails from './ArtworkDetails.jsx';
 import ObjectContextMenu from './ObjectContextMenu.jsx';
 import PlacementImages from './PlacementImages.jsx';
 import { SceneObjectLibrary, SceneObjectInspector } from './SceneObjects.jsx';
-import { newSceneObject, validateSceneObject, silhouettes } from './sceneObjects.js';
+import {
+  moveSupportedScreen,
+  newSceneObject,
+  placeScreenOnSupport,
+  silhouettes,
+  validateSceneObject,
+} from './sceneObjects.js';
 import './object-actions.css';
 import {
   SteelFrameLibrary,
@@ -987,7 +993,21 @@ function App() {
       update((d) => {
         const objects = d.layouts.find((l) => l.id === d.activeLayoutId).sceneObjects;
         const index = objects.findIndex((o) => o.id === id);
-        if (index >= 0) objects[index] = validateSceneObject({ ...objects[index], ...changes });
+        if (index < 0) return;
+        const previous = objects[index];
+        const next = validateSceneObject({ ...previous, ...changes });
+        if (next.kind === 'folding-screen' && next.supportId !== previous.supportId)
+          placeScreenOnSupport(next, next.supportId, objects);
+        if (
+          next.kind === 'box' &&
+          (next.x !== previous.x || next.z !== previous.z || next.rotation !== previous.rotation)
+        ) {
+          for (const screen of objects) {
+            if (screen.kind === 'folding-screen' && screen.supportId === id)
+              moveSupportedScreen(screen, previous, next);
+          }
+        }
+        objects[index] = next;
       }),
     [],
   );
@@ -995,6 +1015,7 @@ function App() {
     const object = newSceneObject(kind, project.building, options);
     if (kind === 'silhouette')
       object.name = silhouettes.find((s) => s.id === object.silhouetteId).name;
+    if (kind === 'folding-screen') placeScreenOnSupport(object, object.supportId, sceneObjects);
     update((d) => d.layouts.find((l) => l.id === d.activeLayoutId).sceneObjects.push(object));
     selectSceneObject(object.id);
     setMode('orbit');
@@ -1003,6 +1024,9 @@ function App() {
     update((d) => {
       const l = d.layouts.find((l) => l.id === d.activeLayoutId);
       l.sceneObjects = l.sceneObjects.filter((o) => o.id !== id);
+      for (const screen of l.sceneObjects) {
+        if (screen.kind === 'folding-screen' && screen.supportId === id) screen.supportId = null;
+      }
     });
     setSelectedSceneObject(null);
   }
@@ -2258,6 +2282,7 @@ function App() {
             <SceneObjectInspector
               key={activeSceneObject.id}
               object={activeSceneObject}
+              boxes={sceneObjects.filter((o) => o.kind === 'box')}
               onChange={(changes) => changeSceneObject(activeSceneObject.id, changes)}
               onRemove={() => removeSceneObject(activeSceneObject.id)}
               onDuplicate={() => {
@@ -2267,6 +2292,7 @@ function App() {
                   name: `${activeSceneObject.name} コピー`,
                   x: activeSceneObject.x + 500,
                   z: activeSceneObject.z + 500,
+                  ...(activeSceneObject.kind === 'folding-screen' ? { supportId: null, y: 0 } : {}),
                 };
                 update((d) =>
                   d.layouts.find((l) => l.id === d.activeLayoutId).sceneObjects.push(copy),

@@ -10,7 +10,7 @@ import { artworkLabelRows } from './artworkLabels.js';
 import { frameGeometry, validateFrame } from './steelFrames.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
-import { objectFootprint, validateSceneObject } from './sceneObjects.js';
+import { objectFootprint, screenFootprints, validateSceneObject } from './sceneObjects.js';
 export default function Plan({
   project,
   selected,
@@ -100,7 +100,7 @@ export default function Plan({
       new Map(
         [...layout.sceneObjects, ...(compare?.sceneObjects || [])].map((object) => [
           object,
-          objectFootprint(object),
+          object.kind === 'folding-screen' ? screenFootprints(object) : [objectFootprint(object)],
         ]),
       ),
     [layout.sceneObjects, compare?.sceneObjects],
@@ -114,7 +114,7 @@ export default function Plan({
     const extentPoints = [
       ...polygon(b),
       ...[...frameGeometries.values()].flatMap(({ nodes }) => nodes.map(([x, , z]) => [x, z])),
-      ...[...footprints.values()].flat(),
+      ...[...footprints.values()].flat(2),
     ];
     const xs = extentPoints.map(([x]) => x);
     const zs = extentPoints.map(([, z]) => z);
@@ -134,7 +134,7 @@ export default function Plan({
       if (gesture?.element.hasPointerCapture(gesture.pointerId))
         gesture.element.releasePointerCapture(gesture.pointerId);
     }
-    if (steel) steel.element.removeAttribute('transform');
+    if (steel) for (const element of steel.previewElements) element.removeAttribute('transform');
     if (d?.type === 'partition') onPartitionPreview?.(null);
     else if (d) onMoveEnd?.();
   }, [onMoveEnd, onPartitionPreview]);
@@ -304,11 +304,17 @@ export default function Plan({
     if (type === 'scene-object') onSelectSceneObject?.(f.id);
     else onSelectSteelFrame?.(f.id);
     if (mini) return;
+    const previewElements = [e.currentTarget];
+    if (type === 'scene-object' && f.kind === 'box')
+      previewElements.push(
+        ...svg.current.querySelectorAll(`[data-screen-support="${CSS.escape(f.id)}"]`),
+      );
     steelDrag.current = {
       f,
       type,
       start: point(e),
       element: e.currentTarget,
+      previewElements,
       pointerId: e.pointerId,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -329,7 +335,8 @@ export default function Plan({
       if (d.type === 'scene-object') validateSceneObject(next);
       else validateFrame(next, project);
       d.next = next;
-      d.element.setAttribute('transform', `translate(${next.x - d.f.x},${next.z - d.f.z})`);
+      for (const element of d.previewElements)
+        element.setAttribute('transform', `translate(${next.x - d.f.x},${next.z - d.f.z})`);
     } catch {}
   };
   const steelUp = (e) => {
@@ -337,7 +344,7 @@ export default function Plan({
     if (d?.pointerId !== e.pointerId) return;
     steelDrag.current = null;
     e.stopPropagation();
-    d.element.removeAttribute('transform');
+    for (const element of d.previewElements) element.removeAttribute('transform');
     if (e.type === 'pointerup' && d.next && (d.next.x !== d.f.x || d.next.z !== d.f.z))
       (d.type === 'scene-object' ? onSceneObjectMove : onSteelFrameMove)?.(d.f.id, {
         x: d.next.x,
@@ -415,10 +422,10 @@ export default function Plan({
     }
   };
   const sceneObject = (object, ghost = false) => {
-    const points = footprints
-      .get(object)
-      .map((p) => p.join(','))
-      .join(' ');
+    const screen = object.kind === 'folding-screen';
+    const polygons = footprints.get(object);
+    const stroke =
+      selectedSceneObject === object.id && !ghost ? '#b68246' : ghost ? '#ab7cba' : '#747a70';
     const thin =
       object.kind === 'silhouette' ||
       (object.kind === 'plane' && object.orientation === 'vertical');
@@ -426,6 +433,7 @@ export default function Plan({
       <g
         key={object.id}
         data-scene-object-id={ghost ? undefined : object.id}
+        data-screen-support={ghost || !screen ? undefined : object.supportId}
         pointerEvents={ghost ? 'none' : undefined}
         className="plan-scene-object"
         opacity={ghost ? 0.3 : 1}
@@ -450,24 +458,29 @@ export default function Plan({
         }
       >
         <title>{object.name}</title>
-        <polygon
-          points={points}
-          fill={object.color}
-          fillOpacity={object.opacity}
-          stroke={
-            selectedSceneObject === object.id && !ghost ? '#b68246' : ghost ? '#ab7cba' : '#747a70'
-          }
-          strokeWidth={thin ? 65 : 35}
-        />
-        {!ghost && (
-          <polygon
-            points={points}
-            fill="transparent"
-            stroke="transparent"
-            strokeWidth={mini ? 400 : 200}
-            pointerEvents="all"
-          />
-        )}
+        {polygons.map((corners, i) => {
+          const points = corners.map((p) => p.join(',')).join(' ');
+          return (
+            <g key={i}>
+              <polygon
+                points={points}
+                fill={object.color}
+                fillOpacity={object.opacity}
+                stroke={stroke}
+                strokeWidth={screen ? 24 : thin ? 65 : 35}
+              />
+              {!ghost && (
+                <polygon
+                  points={points}
+                  fill="transparent"
+                  stroke="transparent"
+                  strokeWidth={mini ? 400 : 200}
+                  pointerEvents="all"
+                />
+              )}
+            </g>
+          );
+        })}
         {object.kind === 'silhouette' && (
           <text
             x={object.x}
@@ -948,7 +961,8 @@ export default function Plan({
       {compare?.steelFrames?.map((f) => steel(f, true))}
       {layout.steelFrames?.map((f) => steel(f))}
       {compare?.sceneObjects?.map((o) => sceneObject(o, true))}
-      {layout.sceneObjects?.map((o) => sceneObject(o))}
+      {layout.sceneObjects.map((o) => o.supportId == null && sceneObject(o))}
+      {layout.sceneObjects.map((o) => o.supportId != null && sceneObject(o))}
       {compare?.placements.map((p) => art(p, true))}
       {layout.placements.map((p) => art(p))}
       {!mini &&

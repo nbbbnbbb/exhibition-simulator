@@ -8,6 +8,9 @@ import {
   validateSceneObject,
   validateOutline,
   objectFootprint,
+  moveSupportedScreen,
+  placeScreenOnSupport,
+  screenFootprints,
   silhouettes,
   OBJECT_KINDS,
 } from '../src/sceneObjects.js';
@@ -77,7 +80,9 @@ test('人物は全種類・複数の身長で足元0、縦横比固定、グレ�
 });
 
 test('ボックス・机・円柱・楕円体・多角形の実寸と底面高さが3Dジオメトリに一致する', () => {
-  for (const [kind] of OBJECT_KINDS.filter(([kind]) => kind !== 'plane')) {
+  for (const [kind] of OBJECT_KINDS.filter(
+    ([kind]) => !['plane', 'folding-screen'].includes(kind),
+  )) {
     const object = newSceneObject(kind, createProject().building, {
       x: 0,
       y: 200,
@@ -95,6 +100,88 @@ test('ボックス・机・円柱・楕円体・多角形の実寸と底面高�
     close(size.z, 0.8);
     if (kind === 'table') assert.equal(group.children.length, 5);
   }
+});
+
+test('二曲・四曲・六曲の一扇の実寸と折れた輪郭は平面図と3Dで一致する', () => {
+  const { building } = createProject();
+  for (const panelCount of [2, 4, 6]) {
+    const screen = newSceneObject('folding-screen', building, {
+      panelCount,
+      x: 1000,
+      z: -2000,
+      rotation: 38,
+      width: 650,
+      height: 1350,
+      depth: 18,
+    });
+    const footprints = screenFootprints(screen);
+    const group = makeSceneObject(screen);
+    group.updateMatrixWorld(true);
+    assert.equal(footprints.length, panelCount);
+    assert.equal(group.children.length, panelCount);
+    assert.equal(screen.y, 0);
+    group.children.forEach((mesh, i) => {
+      const { width, height, depth } = mesh.geometry.parameters;
+      assert.deepEqual([width, height, depth], [0.65, 1.35, 0.018]);
+      const corners = [
+        [-width / 2, -depth / 2],
+        [width / 2, -depth / 2],
+        [width / 2, depth / 2],
+        [-width / 2, depth / 2],
+      ];
+      corners.forEach(([x, z], j) => {
+        const point = mesh.localToWorld(new THREE.Vector3(x, -height / 2, z));
+        close(point.x * 1000, footprints[i][j][0]);
+        close(point.y, 0);
+        close(point.z * 1000, footprints[i][j][1]);
+      });
+      if (i > 0) {
+        const leftEdge = mesh.localToWorld(new THREE.Vector3(-width / 2, 0, 0));
+        const rightEdge = group.children[i - 1].localToWorld(new THREE.Vector3(width / 2, 0, 0));
+        close(leftEdge.distanceTo(rightEdge), 0);
+      }
+    });
+    assert.throws(() => validateSceneObject({ ...screen, panelCount: 3 }), /二曲・四曲・六曲/);
+  }
+});
+
+test('屏風はボックス上面に揃い、位置・回転・高さに追従して保存される', () => {
+  const project = createProject();
+  const layout = project.layouts[0];
+  const box = newSceneObject('box', project.building, {
+    x: 1000,
+    z: 2000,
+    y: 75,
+    width: 2400,
+    height: 500,
+    depth: 700,
+    rotation: 90,
+  });
+  const screen = newSceneObject('folding-screen', project.building, { panelCount: 4 });
+  placeScreenOnSupport(screen, box.id, [box]);
+  assert.deepEqual([screen.x, screen.y, screen.z, screen.rotation], [1000, 575, 2000, 90]);
+  screen.z -= 100;
+  const moved = { ...box, x: -1000, z: 3000, height: 650, rotation: 180 };
+  moveSupportedScreen(screen, box, moved);
+  layout.sceneObjects = [screen, moved];
+  const [reloaded] = validateProject(JSON.parse(JSON.stringify(project))).layouts[0].sceneObjects;
+  assert.equal(reloaded.supportId, box.id);
+  assert.deepEqual(
+    [reloaded.x, reloaded.y, reloaded.z, reloaded.rotation],
+    [-1100, 725, 3000, 180],
+  );
+  const bounds = new THREE.Box3().setFromObject(makeSceneObject(reloaded));
+  close(bounds.min.y, 0.725);
+  assert.throws(
+    () => placeScreenOnSupport({ ...screen, panelCount: 6 }, box.id, [moved]),
+    /はみ出し/,
+  );
+  assert.throws(() => placeScreenOnSupport({ ...screen }, box.id, []), /このプラン/);
+  placeScreenOnSupport(reloaded, null, [moved]);
+  assert.deepEqual(
+    [reloaded.x, reloaded.y, reloaded.z, reloaded.supportId],
+    [-1100, 0, 3000, null],
+  );
 });
 
 test('水平面と垂直面は正しい寸法・高さで配置される', () => {

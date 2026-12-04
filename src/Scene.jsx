@@ -255,7 +255,13 @@ export const Scene = forwardRef(function Scene(
       const angle = (object.rotation * Math.PI) / 180;
       const distance = Math.max(
         2,
-        (Math.max(object.width, horizontal ? 0 : object.height, object.depth) / 1000) * 1.8,
+        (Math.max(
+          object.width * (object.panelCount ?? 1),
+          horizontal ? 0 : object.height,
+          object.depth,
+        ) /
+          1000) *
+          1.8,
       );
       e.controls.target.set(
         m(object.x),
@@ -1066,6 +1072,12 @@ export const Scene = forwardRef(function Scene(
             plane,
             start,
             next: object,
+            supportedScreens:
+              sceneObject && object.kind === 'box'
+                ? layout.sceneObjects.filter(
+                    (o) => o.kind === 'folding-screen' && o.supportId === object.id,
+                  )
+                : [],
           });
         return;
       }
@@ -1230,6 +1242,15 @@ export const Scene = forwardRef(function Scene(
               next.id,
           );
           group?.position.set(m(next.x), m(next.y), m(next.z));
+          for (const screen of drag.supportedScreens) {
+            e.objectGroups
+              .get(screen.id)
+              ?.position.set(
+                m(screen.x + next.x - drag.p.x),
+                m(screen.y),
+                m(screen.z + next.z - drag.p.z),
+              );
+          }
           artworkOverlayPreview.invalidate();
           invalidate();
         } catch {}
@@ -1329,6 +1350,8 @@ export const Scene = forwardRef(function Scene(
               o.userData[d.type === 'scene-object' ? 'sceneObjectId' : 'steelFrameId'] === d.id,
           );
           mesh?.position.set(m(d.p.x), m(d.p.y), m(d.p.z));
+          for (const screen of d.supportedScreens)
+            e.objectGroups.get(screen.id)?.position.set(m(screen.x), m(screen.y), m(screen.z));
           renderer.shadowMap.needsUpdate = true;
           if (ev?.type === 'pointerup' && (d.next.x !== d.p.x || d.next.z !== d.p.z))
             (d.type === 'scene-object'

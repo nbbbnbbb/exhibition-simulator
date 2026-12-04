@@ -8,7 +8,24 @@ export const OBJECT_KINDS = [
   ['cylinder', '円柱・柱'],
   ['sphere', '球・楕円体'],
   ['polygon', '多角形'],
+  ['folding-screen', '屏風'],
 ];
+export const SCREEN_PANEL_COUNTS = [
+  [2, '二曲屏風'],
+  [4, '四曲屏風'],
+  [6, '六曲屏風'],
+];
+export const screenName = (panelCount) =>
+  SCREEN_PANEL_COUNTS.find(([count]) => count === panelCount)?.[1];
+const SCREEN_PANEL_ANGLE = 30;
+
+export const SCREEN_DEFAULTS = {
+  width: 600,
+  height: 1500,
+  depth: 20,
+  panelCount: 2,
+  supportId: null,
+};
 export const DEFAULT_OUTLINE = [
   [0, 0],
   [1, 0],
@@ -101,6 +118,8 @@ export function validateSceneObject(object) {
   if (object.kind === 'plane' && !['vertical', 'horizontal'].includes(object.orientation))
     throw new Error('平面の向きを選んでください');
   if (object.kind === 'polygon') object.points = validateOutline(object.points);
+  if (object.kind === 'folding-screen' && !screenName(object.panelCount))
+    throw new Error('屏風は二曲・四曲・六曲から選んでください');
   if (object.kind === 'silhouette') {
     const silhouette = silhouetteFor(object);
     if (!silhouette) throw new Error('人物シルエットを選んでください');
@@ -116,7 +135,10 @@ export function newSceneObject(kind, building, options = {}, id = crypto.randomU
   return validateSceneObject({
     id,
     kind,
-    name: OBJECT_KINDS.find(([key]) => key === kind)?.[1] || '人物シルエット',
+    name:
+      kind === 'folding-screen'
+        ? screenName(options.panelCount ?? SCREEN_DEFAULTS.panelCount)
+        : OBJECT_KINDS.find(([key]) => key === kind)?.[1] || '人物シルエット',
     width: 1000,
     height: kind === 'table' ? 720 : 1000,
     depth: kind === 'table' ? 700 : 1000,
@@ -128,6 +150,7 @@ export function newSceneObject(kind, building, options = {}, id = crypto.randomU
     opacity: kind === 'silhouette' ? 0.5 : 1,
     ...(kind === 'plane' ? { orientation: 'vertical' } : {}),
     ...(kind === 'polygon' ? { points: structuredClone(DEFAULT_OUTLINE) } : {}),
+    ...(kind === 'folding-screen' ? SCREEN_DEFAULTS : {}),
     ...(kind === 'silhouette' ? { silhouetteId: silhouettes[0].id, height: 1700 } : {}),
     ...options,
   });
@@ -143,10 +166,87 @@ export function validateSceneObjects(project) {
     )
       throw new Error('形状・人物は1プランに1,000点以内、IDは重複しないようにしてください');
     layout.sceneObjects.forEach(validateSceneObject);
+    const boxes = new Map(
+      layout.sceneObjects.filter((o) => o.kind === 'box').map((box) => [box.id, box]),
+    );
+    for (const object of layout.sceneObjects) {
+      if (object.kind === 'folding-screen') syncScreenSupport(object, boxes.get(object.supportId));
+    }
   }
 }
 
+function rotatePoint(x, z, rotation) {
+  const angle = (rotation * Math.PI) / 180;
+  return [x * Math.cos(angle) + z * Math.sin(angle), z * Math.cos(angle) - x * Math.sin(angle)];
+}
+
+function worldPoint(object, x, z) {
+  const [dx, dz] = rotatePoint(x, z, object.rotation);
+  return [object.x + dx, object.z + dz];
+}
+
+export function screenPanels({ panelCount, width }) {
+  const run = width * Math.cos((SCREEN_PANEL_ANGLE * Math.PI) / 180);
+  return Array.from({ length: panelCount }, (_, i) => ({
+    x: (i + 0.5 - panelCount / 2) * run,
+    rotation: i % 2 ? SCREEN_PANEL_ANGLE : -SCREEN_PANEL_ANGLE,
+  }));
+}
+
+export function screenFootprints(object) {
+  const halfWidth = object.width / 2;
+  const halfDepth = object.depth / 2;
+  const corners = [
+    [-halfWidth, -halfDepth],
+    [halfWidth, -halfDepth],
+    [halfWidth, halfDepth],
+    [-halfWidth, halfDepth],
+  ];
+  return screenPanels(object).map((panel) =>
+    corners.map(([x, z]) => {
+      const [dx, dz] = rotatePoint(x, z, panel.rotation);
+      return worldPoint(object, panel.x + dx, dz);
+    }),
+  );
+}
+
+function syncScreenSupport(screen, box) {
+  if (screen.supportId == null) {
+    screen.supportId = null;
+    screen.y = 0;
+    return screen;
+  }
+  if (box?.kind !== 'box' || box.id !== screen.supportId)
+    throw new Error('屏風の置き場所には、このプランのボックスを選んでください');
+  const y = box.y + box.height;
+  if (y > 100000) throw new Error('屏風を置ける高さは床から100,000 mmまでです');
+  const fits = objectFootprint(screen).every(([x, z]) => {
+    const [dx, dz] = rotatePoint(x - box.x, z - box.z, -box.rotation);
+    return Math.abs(dx) <= box.width / 2 + 1e-6 && Math.abs(dz) <= box.depth / 2 + 1e-6;
+  });
+  if (!fits)
+    throw new Error('屏風がボックスの上面からはみ出します。寸法・位置・向きを調整してください');
+  screen.y = y;
+  return screen;
+}
+
+export function placeScreenOnSupport(screen, supportId, objects) {
+  const box = objects.find((object) => object.id === supportId && object.kind === 'box');
+  if (box) Object.assign(screen, { x: box.x, z: box.z, rotation: box.rotation });
+  screen.supportId = supportId;
+  return syncScreenSupport(screen, box);
+}
+
+export function moveSupportedScreen(screen, previousBox, box) {
+  const turn = (box.rotation - previousBox.rotation) % 360;
+  const [dx, dz] = rotatePoint(screen.x - previousBox.x, screen.z - previousBox.z, turn);
+  screen.x = box.x + Math.round(dx);
+  screen.z = box.z + Math.round(dz);
+  if (turn) screen.rotation = ((screen.rotation % 360) + turn) % 360;
+}
+
 export function objectFootprint(object) {
+  if (object.kind === 'folding-screen') return screenFootprints(object).flat();
   const { width: w, depth: d } = object;
   let points;
   if (object.kind === 'polygon')
@@ -168,9 +268,5 @@ export function objectFootprint(object) {
       [-w / 2, depth / 2],
     ];
   }
-  const angle = (object.rotation * Math.PI) / 180;
-  return points.map(([x, z]) => [
-    object.x + x * Math.cos(angle) + z * Math.sin(angle),
-    object.z - x * Math.sin(angle) + z * Math.cos(angle),
-  ]);
+  return points.map(([x, z]) => worldPoint(object, x, z));
 }

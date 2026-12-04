@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Field } from './SteelFrames.jsx';
-import { OBJECT_KINDS, DEFAULT_OUTLINE, silhouettes, validateOutline } from './sceneObjects.js';
+import {
+  OBJECT_KINDS,
+  DEFAULT_OUTLINE,
+  SCREEN_DEFAULTS,
+  SCREEN_PANEL_COUNTS,
+  screenName,
+  silhouettes,
+  validateOutline,
+} from './sceneObjects.js';
 import './scene-objects.css';
 
 function OutlineEditor({ points, onChange }) {
@@ -73,6 +81,8 @@ function OutlineEditor({ points, onChange }) {
 function Dimensions({ object, onChange }) {
   const horizontal = object.kind === 'plane' && object.orientation === 'horizontal';
   const silhouette = object.kind === 'silhouette';
+  const screen = object.kind === 'folding-screen';
+  const heightLabel = silhouette ? '身長' : '高さ';
   return (
     <>
       {object.kind === 'plane' && (
@@ -91,7 +101,7 @@ function Dimensions({ object, onChange }) {
       <div className="object-fields">
         {!silhouette && (
           <Field
-            label="幅"
+            label={screen ? '一扇の幅' : '幅'}
             value={object.width}
             min={1}
             max={100000}
@@ -100,7 +110,7 @@ function Dimensions({ object, onChange }) {
         )}
         {!horizontal && (
           <Field
-            label={silhouette ? '身長' : '高さ'}
+            label={screen ? '一扇の高さ' : heightLabel}
             value={object.height}
             min={1}
             max={100000}
@@ -109,7 +119,7 @@ function Dimensions({ object, onChange }) {
         )}
         {!silhouette && !(object.kind === 'plane' && !horizontal) && (
           <Field
-            label="奥行"
+            label={screen ? '一扇の厚さ' : '奥行'}
             value={object.depth}
             min={1}
             max={100000}
@@ -118,6 +128,46 @@ function Dimensions({ object, onChange }) {
         )}
       </div>
       {silhouette && <p className="field-note">縦横比を保持 · 足元は床面 0 mm · グレー</p>}
+    </>
+  );
+}
+
+function ScreenOptions({ screen, boxes, onChange }) {
+  return (
+    <>
+      <label className="select-label">
+        屏風の種類
+        <select
+          value={screen.panelCount}
+          onChange={(e) => {
+            const panelCount = Number(e.target.value);
+            const changes = { panelCount };
+            if (screen.name === screenName(screen.panelCount))
+              changes.name = screenName(panelCount);
+            onChange(changes);
+          }}
+        >
+          {SCREEN_PANEL_COUNTS.map(([count, name]) => (
+            <option key={count} value={count}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="select-label">
+        屏風の置き場所
+        <select
+          value={screen.supportId ?? ''}
+          onChange={(e) => onChange({ supportId: e.target.value || null })}
+        >
+          <option value="">床</option>
+          {boxes.map((box, i) => (
+            <option key={box.id} value={box.id}>
+              {box.name} #{i + 1} の上面
+            </option>
+          ))}
+        </select>
+      </label>
     </>
   );
 }
@@ -185,6 +235,7 @@ export function SceneObjectLibrary({ objects, selected, onSelect, onContextMenu,
     color: '#b8b5ac',
     opacity: kind === 'silhouette' ? 0.5 : 1,
     silhouetteId: silhouettes[0].id,
+    ...(kind === 'folding-screen' ? SCREEN_DEFAULTS : {}),
   });
   const [draft, setDraft] = useState(() => initial('box'));
   const [error, setError] = useState('');
@@ -260,6 +311,13 @@ export function SceneObjectLibrary({ objects, selected, onSelect, onContextMenu,
         {draft.kind === 'polygon' && (
           <OutlineEditor points={draft.points} onChange={(points) => change({ points })} />
         )}
+        {draft.kind === 'folding-screen' && (
+          <ScreenOptions
+            screen={draft}
+            boxes={objects.filter((o) => o.kind === 'box')}
+            onChange={change}
+          />
+        )}
         <Dimensions object={draft} onChange={change} />
         <Appearance object={draft} onChange={change} />
         {error && (
@@ -292,7 +350,7 @@ export function SceneObjectLibrary({ objects, selected, onSelect, onContextMenu,
               <small>
                 {o.kind === 'silhouette'
                   ? `身長 ${o.height} mm`
-                  : `${o.width} × ${o.height} × ${o.depth} mm`}
+                  : `${o.kind === 'folding-screen' ? '一扇 ' : ''}${o.width} × ${o.height} × ${o.depth} mm`}
               </small>
             </span>
           </button>
@@ -302,7 +360,8 @@ export function SceneObjectLibrary({ objects, selected, onSelect, onContextMenu,
   );
 }
 
-export function SceneObjectInspector({ object, onChange, onRemove, onDuplicate, onFocus }) {
+export function SceneObjectInspector({ object, boxes, onChange, onRemove, onDuplicate, onFocus }) {
+  const screen = object.kind === 'folding-screen';
   return (
     <div className="scene-object-inspector" key={object.id}>
       <h3>{object.kind === 'silhouette' ? '人物シルエット' : '形状の詳細'}</h3>
@@ -321,6 +380,7 @@ export function SceneObjectInspector({ object, onChange, onRemove, onDuplicate, 
           onChange={(silhouetteId) => onChange({ silhouetteId })}
         />
       )}
+      {screen && <ScreenOptions screen={object} boxes={boxes} onChange={onChange} />}
       <Dimensions object={object} onChange={onChange} />
       <h4>位置・回転</h4>
       <div className="object-fields">
@@ -338,7 +398,7 @@ export function SceneObjectInspector({ object, onChange, onRemove, onDuplicate, 
           max={1000000}
           onChange={(z) => onChange({ z })}
         />
-        {object.kind !== 'silhouette' && (
+        {object.kind !== 'silhouette' && !screen && (
           <Field
             label="床からの高さ"
             value={object.y}
