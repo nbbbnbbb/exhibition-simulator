@@ -202,6 +202,17 @@ export class LightingRig {
       this.group.add(light, light.target);
       return light;
     });
+    // The artwork shader also samples the photo, label overlay, DFG LUT and two area-light LUTs.
+    const materialSamplers = 5;
+    const spotShadowBudget = Math.max(
+      0,
+      renderer.capabilities.maxTextures - materialSamplers - 1 - this.skyShadows.length,
+    );
+    const excess = spotCount - spotShadowBudget;
+    for (let i = 0; i < excess; i++) {
+      const index = Math.floor(((i + 0.5) * spotCount) / excess);
+      this.spots[index].castShadow = false;
+    }
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
   }
