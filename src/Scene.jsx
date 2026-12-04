@@ -1203,13 +1203,14 @@ export const Scene = forwardRef(function Scene(
         return;
       }
     }
-    function showPartitionAt(partition) {
+    function showPartitionAt(partition, invalid = false) {
       const { project } = current.current;
       const g = partitionGeometry(partition, project.rails);
       const mesh = world.children.find((o) => o.userData.partitionId === partition.id);
       if (mesh) {
         mesh.position.set(m(g.x), m(partition.height / 2), m(g.z));
         mesh.rotation.y = g.rotation;
+        mesh.material.color.set(invalid ? '#d14935' : '#eeeede');
       }
       const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
       for (const wall of partitionFaces(partition, project.rails)) {
@@ -1243,7 +1244,7 @@ export const Scene = forwardRef(function Scene(
       const result = previewPartitionMove(c.project, d.p, floorRail || candidate, tolerance, {
         fine: ev.altKey,
       });
-      showPartitionAt(result.valid ? result.partition : d.p);
+      showPartitionAt(result.partition || d.p, !!result.partition && !result.valid);
       const preview = { ...result, source: 'three', moving: true };
       if (JSON.stringify(preview) !== JSON.stringify(c.partitionPreview))
         c.onPartitionPreview?.(preview);

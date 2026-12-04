@@ -59,8 +59,7 @@ export default function Plan({
   }, [mini, labelSettings, project.artworks]);
   const b = project.building,
     layout = project.layouts.find((l) => l.id === project.activeLayoutId);
-  const movingPart =
-    partitionPreview?.moving && partitionPreview.valid && partitionPreview.partition;
+  const movingPart = partitionPreview?.moving && partitionPreview.partition;
   const displayParts = movingPart
     ? layout.partitions.map((p) => (p.id === movingPart.id ? movingPart : p))
     : layout.partitions;
@@ -509,7 +508,9 @@ export default function Plan({
   };
   const part = (p, ghost = false, preview = false) => {
     const g = partitionGeometry(p, project.rails);
-    const color = preview
+    const invalidMove = !ghost && movingPart?.id === p.id && !partitionPreview.valid;
+    const previewing = preview || invalidMove;
+    const color = previewing
       ? partitionPreview.valid
         ? '#468950'
         : '#d14935'
@@ -553,9 +554,9 @@ export default function Plan({
         <polygon
           points={coords}
           fill={
-            preview ? color : ghost ? 'none' : selectedPartition === p.id ? '#cfa772' : '#e6e7db'
+            previewing ? color : ghost ? 'none' : selectedPartition === p.id ? '#cfa772' : '#e6e7db'
           }
-          fillOpacity={preview ? 0.35 : undefined}
+          fillOpacity={previewing ? 0.35 : undefined}
           stroke={color}
           strokeWidth={mini ? 100 : 65}
           strokeDasharray={ghost || preview ? '180 100' : undefined}
