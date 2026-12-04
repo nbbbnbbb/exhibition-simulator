@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { createProject, positionOnWall, walls } from '../src/domain.js';
-import { pointOnPlan, waitProject } from './placement-test-helpers.mjs';
+import { pointOnPlan, startWalking, waitProject } from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
@@ -209,13 +209,17 @@ try {
   assert.equal(await page.evaluate(() => window.artworkUploads[71]), 1);
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  const wallX = x - (0.95 * canvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
-  await page.mouse.move(wallX, y);
+  const placementCanvas = await page.getByTestId('three-canvas').boundingBox();
+  const wallX =
+    placementCanvas.x + placementCanvas.width / 2 -
+    (0.95 * placementCanvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
+  const wallY = placementCanvas.y + placementCanvas.height / 2;
+  await page.mouse.move(wallX, wallY);
   await page.waitForFunction(() => {
     const scene = document.querySelector('.scene-host').dataset;
     return scene.previewValid === 'true' && scene.previewWall === 'west';
   });
-  await page.mouse.click(wallX, y);
+  await page.mouse.click(wallX, wallY);
   await page.waitForFunction(
     () => document.querySelector('.scene-host').dataset.previewCount === '0',
   );
@@ -283,7 +287,12 @@ try {
   });
   await waitProject(page, (saved) => saved.layouts[0].placements[0]?.id === pose.id);
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await page.getByRole('button', { name: '歩く', exact: true }).click();
+  await startWalking(
+    page,
+    building,
+    [building.mainWidth / 2, spawnZ],
+    [building.mainWidth / 2, spawnZ - 5000],
+  );
   await seeColor('magenta');
   const walkCanvas = await page.getByTestId('three-canvas').boundingBox();
   const camera = new PerspectiveCamera(50, walkCanvas.width / walkCanvas.height, 0.03, 250);
@@ -295,8 +304,10 @@ try {
   );
   const hitX = walkCanvas.x + ((point.x + 1) * walkCanvas.width) / 2;
   const hitY = walkCanvas.y + ((1 - point.y) * walkCanvas.height) / 2;
+  await page.getByRole('button', { name: '展示調整', exact: true }).click();
   await page.mouse.click(hitX, hitY);
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).waitFor();
+  await page.getByRole('button', { name: '展示調整を終了', exact: true }).click();
   await page.mouse.move(hitX, hitY);
   await page.mouse.down();
   const turn = Math.atan2(

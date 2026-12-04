@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 // UI-only placement helpers: SVG coordinates are transformed to real pointer coordinates.
 export async function pointOnPlan(page, x, z, click = false, button = 'left') {
   const point = await page.locator('.plan-panel svg.plan-svg').evaluate(
@@ -37,6 +39,33 @@ export async function openWorkplaneCoordinates(page) {
   if (!(await page.locator('.workplane-coordinates').evaluate((details) => details.open)))
     await page.locator('.workplane-coordinates summary').click();
 }
+export async function startWalking(page, building, start, toward) {
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
+  await page.getByRole('button', { name: '歩く', exact: true }).click();
+  await page.getByText('歩き始める床の位置をクリック', { exact: false }).waitFor();
+  const bounds = await page.locator('canvas').boundingBox();
+  const camera = new THREE.PerspectiveCamera(50, bounds.width / bounds.height);
+  camera.position.set(building.mainWidth / 1000 + 22, 29, building.length / 1000 + 13);
+  camera.lookAt((building.mainWidth - building.overallWidth) / 4000, 0, building.length / 2000);
+  camera.updateMatrixWorld();
+  for (const [index, [x, z]] of [start, toward].entries()) {
+    const p = new THREE.Vector3(x / 1000, 0, z / 1000).project(camera);
+    await page.mouse.click(
+      bounds.x + ((1 + p.x) * bounds.width) / 2,
+      bounds.y + ((1 - p.y) * bounds.height) / 2,
+    );
+    if (index === 0) await page.getByText('ポインタで向きを合わせ', { exact: false }).waitFor();
+  }
+  await page.getByRole('button', { name: '展示調整', exact: true }).waitFor();
+  await page.waitForFunction(([x, z]) => {
+    const map = document.querySelector('.mini-map .plan-svg, .plan-panel .plan-svg');
+    return (
+      Math.abs(Number(map?.dataset.cameraX) - x) < 100 &&
+      Math.abs(Number(map?.dataset.cameraZ) - z) < 100
+    );
+  }, start);
+}
+
 export async function placeOnPlan(page, title, x, z) {
   const previousView = (await page.locator('.view-modes button.active').innerText()).trim();
   await page.getByRole('button', { name: '平面', exact: true }).click();

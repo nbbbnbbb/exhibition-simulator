@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format, railGeometry, partitionGeometry } from './domain.js';
+import { DEFAULT_PARTITION_DIMENSIONS } from './partitionPlacement.js';
 function Field({ label, value, onChange, min = 0, max = 150000, testId }) {
   const [v, set] = useState(value);
   useEffect(() => set(value), [value]);
@@ -43,12 +44,13 @@ export function PartitionLibrary({
   showRails,
   onShowRails,
 }) {
+  const { width, height, thickness } = DEFAULT_PARTITION_DIMENSIONS;
   return (
     <div className="partitions-library">
       <p className="muted">
         追加モードで3D・平面図の点線を指すとプレビュー表示。クリックで配置します。
         <br />
-        初期寸法 3,000 × 5,000 × 200 mm
+        初期寸法 {format(width)} × {format(height)} × {format(thickness)} mm
       </p>
       <button
         className="button primary full"

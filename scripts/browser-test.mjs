@@ -3,7 +3,12 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import * as THREE from 'three';
 import { DEFAULT_BUILDING } from '../src/domain.js';
-import { addPartitionOnPlan, placeOnPlan, waitProject } from './placement-test-helpers.mjs';
+import {
+  addPartitionOnPlan,
+  placeOnPlan,
+  startWalking,
+  waitProject,
+} from './placement-test-helpers.mjs';
 // Use the bundled Playwright when available; no browser download is needed on Windows.
 let playwright;
 try {
@@ -146,12 +151,11 @@ try {
   await page.getByRole('button', { name: '現在のプランを複製', exact: true }).click();
   await page.locator('#compare-select').selectOption('layout-1');
   assert((await page.locator('.ghost-art').count()) === 5, 'comparison overlay missing');
-  await page.getByRole('button', { name: '歩く', exact: true }).click();
-  await page.waitForFunction(
-    (spawnZ) =>
-      Number(document.querySelector('.plan-panel svg.plan-svg')?.getAttribute('data-camera-z')) ===
-      spawnZ,
-    DEFAULT_BUILDING.length - 8000,
+  await startWalking(
+    page,
+    DEFAULT_BUILDING,
+    [4500, DEFAULT_BUILDING.length - 8000],
+    [4500, DEFAULT_BUILDING.length - 13000],
   );
   const startZ = Number(
     await page.locator('.plan-panel svg.plan-svg').getAttribute('data-camera-z'),
@@ -178,6 +182,27 @@ try {
     .getByRole('status')
     .filter({ hasText: /VR|ヘッドセット/ })
     .waitFor();
+  await page.keyboard.press('Escape');
+  await startWalking(page, DEFAULT_BUILDING, [3500, 6250], [800, 6250]);
+  const walkCanvas = await page.locator('canvas').boundingBox();
+  const walkX = walkCanvas.x + walkCanvas.width / 2;
+  const walkY = walkCanvas.y + walkCanvas.height / 2;
+  await page.mouse.click(walkX, walkY);
+  assert((await page.getByTestId('position-s').count()) === 0, 'walking selected an artwork');
+  await page.getByRole('button', { name: '展示調整', exact: true }).click();
+  await page.mouse.move(walkX, walkY);
+  await page.mouse.down();
+  await page.mouse.move(walkX + 25, walkY + 12, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const position = document.querySelector('[data-testid=position-s]');
+    return position && position.value !== '6250';
+  });
+  await page.getByRole('button', { name: '展示調整を終了', exact: true }).click();
+  await page.getByRole('button', { name: '元に戻す', exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid=position-s]')?.value === '6250',
+  );
   await page.getByRole('button', { name: '俯瞰', exact: true }).click();
   await page.getByRole('button', { name: '建築・寸法データ', exact: false }).click();
   await page.getByText('寸法列の合計差 2,762 mm / 幅基準の差 133 mm', { exact: true }).waitFor();
@@ -203,12 +228,12 @@ try {
     (await page.getByRole('textbox', { name: 'プロジェクト名' }).inputValue()) === json.name,
     'import/reload failed',
   );
-  // Add a 3,000 x 5,000 x 200 mm partition on a dotted rail and move it precisely.
+  // Add a 2,700 x 5,000 x 200 mm partition on a dotted rail and move it precisely.
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
   await addPartitionOnPlan(page);
   await page.getByTestId('partition-width').waitFor();
   assert(
-    (await page.getByTestId('partition-width').inputValue()) === '3000',
+    (await page.getByTestId('partition-width').inputValue()) === '2700',
     'partition default width',
   );
   const partS = page.getByTestId('partition-s');
@@ -229,6 +254,7 @@ try {
     () => document.querySelector('[data-testid=partition-s]').value === '5000',
   );
   // Project the wall centre through the actual overview camera, then drag its mesh.
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
   const cbox = await page.locator('canvas').boundingBox();
   const cam = new THREE.PerspectiveCamera(50, cbox.width / cbox.height, 0.03, 250);
   cam.position.set(json.building.mainWidth / 1000 + 22, 29, json.building.length / 1000 + 13);
@@ -240,11 +266,16 @@ try {
   cam.updateMatrixWorld();
   const rail = json.rails.find((r) => r.id === 'rail-cross-3');
   const projected = new THREE.Vector3(5, 2.5, rail.z1 / 1000).project(cam);
+  const target = new THREE.Vector3(6.2, 0, rail.z1 / 1000).project(cam);
   const px = cbox.x + ((projected.x + 1) / 2) * cbox.width,
     py = cbox.y + ((1 - projected.y) / 2) * cbox.height;
   await page.mouse.move(px, py);
   await page.mouse.down();
-  await page.mouse.move(px + 15, py, { steps: 6 });
+  await page.mouse.move(
+    cbox.x + ((target.x + 1) / 2) * cbox.width,
+    cbox.y + ((1 - target.y) / 2) * cbox.height,
+    { steps: 6 },
+  );
   await page.mouse.up();
   await page.waitForFunction(
     () => document.querySelector('[data-testid=partition-s]').value !== '5000',
@@ -368,7 +399,9 @@ try {
       'raster image registration',
       'layout cloning',
       'comparison overlay',
+      'walk start position and heading',
       'walk displacement',
+      'walk exhibition adjustment',
       'VR fallback',
       'building edit',
       'JSON export/import',

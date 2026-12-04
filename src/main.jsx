@@ -448,6 +448,8 @@ function App() {
     [mode, setMode] = useState('orbit'),
     [inspectorTab, setInspectorTab] = useState('placement'),
     [camera, setCamera] = useState(null);
+  const [walkStartPosition, setWalkStartPosition] = useState(null);
+  const [walkAdjusting, setWalkAdjusting] = useState(false);
   const [modal, setModal] = useState(null),
     [notice, setNotice] = useState(''),
     [compareId, setCompareId] = useState(''),
@@ -478,10 +480,12 @@ function App() {
   const steelLineTool = drawingSteelLines
     ? { ...steelLineSettings, start: steelLineStart, phase: steelLinePhase }
     : null;
-  useEffect(closeContextMenu, [project, view, mode, modal, libraryTab]);
+  useEffect(closeContextMenu, [project, view, mode, walkAdjusting, modal, libraryTab]);
   useEffect(cancelPartitionPlacement, [project.activeLayoutId, modal, libraryTab]);
   useEffect(() => {
     if (mode !== 'orbit') cancelPartitionPlacement();
+    if (mode !== 'walk') setWalkAdjusting(false);
+    if (mode !== 'walk-start') setWalkStartPosition(null);
   }, [mode]);
   useEffect(() => setPartitionPreview(null), [view]);
   const cancelSteelLine = useCallback(() => {
@@ -638,6 +642,19 @@ function App() {
     if (placingArtworkId && !placingArt) cancelPlacement();
   }, [placingArtworkId, placingArt]);
   const tell = useCallback((message) => setNotice(message), []);
+  function chooseWalkStart() {
+    if (mode !== 'orbit') return;
+    cancelPartitionPlacement();
+    cancelSteelLine();
+    cancelPlacement();
+    tell('');
+    setWalkStartPosition(null);
+    setMode('walk-start');
+  }
+  function toggleWalkAdjustment() {
+    if (walkAdjusting) cancelPlacement();
+    setWalkAdjusting(!walkAdjusting);
+  }
   const applyOpenedProject = useCallback((data) => {
     const d = validateProject(data);
     setHistory((h) => ({ past: [...h.past.slice(-39), h.present], present: d, future: [] }));
@@ -1218,12 +1235,14 @@ function App() {
       const art = project.artworks.find((a) => a.id === artworkId);
       const problem = placementProblem(art) || inventoryProblem(art, layout.placements);
       if (problem) return tell(problem);
+      if (mode === 'walk-start') setMode('orbit');
+      if (mode === 'walk') setWalkAdjusting(true);
       setPlacingArtworkId(artworkId);
       setPlacingArtworkBatch(batch);
       setPlacementPreview(null);
       setNotice('');
     },
-    [project.artworks, layout.placements, cancelPartitionPlacement, cancelSteelLine, tell],
+    [project.artworks, layout.placements, mode, cancelPartitionPlacement, cancelSteelLine, tell],
   );
   function commitPlacement(candidate) {
     if (!placingArtworkId) return;
@@ -2031,6 +2050,10 @@ function App() {
                 selected={selected}
                 compare={compare}
                 mode={mode}
+                walkStartPosition={walkStartPosition}
+                walkAdjusting={walkAdjusting}
+                onWalkStartPosition={setWalkStartPosition}
+                onWalkStart={() => setMode('walk')}
                 visible={view !== 'plan'}
                 grid={grid}
                 displaySettings={displaySettings}
@@ -2079,30 +2102,47 @@ function App() {
                 <div className="segmented">
                   <button
                     className={mode === 'orbit' ? 'active' : ''}
+                    aria-pressed={mode === 'orbit'}
                     onClick={() => setMode('orbit')}
                   >
                     <Icon name="cube" size={16} />
                     俯瞰
                   </button>
                   <button
-                    className={mode === 'walk' ? 'active' : ''}
-                    onClick={() => {
-                      setMode('walk');
-                      setView((v) => (v === 'plan' ? 'split' : v));
-                    }}
+                    className={mode !== 'orbit' ? 'active' : ''}
+                    aria-pressed={mode !== 'orbit'}
+                    onClick={chooseWalkStart}
                   >
                     <Icon name="walk" size={16} />
                     歩く
                   </button>
                 </div>
+                {mode === 'walk' && (
+                  <button
+                    className="walk-adjust-button"
+                    aria-pressed={walkAdjusting}
+                    onClick={toggleWalkAdjustment}
+                  >
+                    {walkAdjusting ? '展示調整を終了' : '展示調整'}
+                  </button>
+                )}
                 <button className="vr-button" onClick={() => scene.current?.enterVR()}>
                   <Icon name="vr" size={18} />
                   VR <span>1:1</span>
                 </button>
               </div>
+              {mode === 'walk-start' && (
+                <div className="walk-hint" role="status">
+                  {walkStartPosition
+                    ? 'ポインタで向きを合わせ、もう一度クリックして歩行を開始 · Esc で中止'
+                    : '歩き始める床の位置をクリック · Esc で中止'}
+                </div>
+              )}
               {mode === 'walk' && (
                 <div className="walk-hint">
-                  WASD 移動 · ドラッグで視線 · 矢印で旋回 · Esc で俯瞰
+                  {walkAdjusting
+                    ? '作品・可動壁・オブジェクトをドラッグで移動 · 空いている場所をドラッグで視線を変更'
+                    : 'WASD 移動 · ドラッグで視線 · 矢印で旋回 · Esc で俯瞰'}
                 </div>
               )}
               {view === 'three' && (
@@ -2128,11 +2168,13 @@ function App() {
                   />
                 </div>
               )}
-              <div className="viewport-help">
-                {mode === 'orbit'
-                  ? 'ドラッグで回転 · ホイールで拡縮 · 右ドラッグで平行移動'
-                  : '歩行速度 1.3 m/s · 壁・柱との衝突判定あり'}
-              </div>
+              {mode !== 'walk-start' && (
+                <div className="viewport-help">
+                  {mode === 'orbit'
+                    ? 'ドラッグで回転 · ホイールで拡縮 · 右ドラッグで平行移動'
+                    : '歩行速度 1.3 m/s · 壁・柱との衝突判定あり'}
+                </div>
+              )}
             </section>
             <section
               className="plan-panel"

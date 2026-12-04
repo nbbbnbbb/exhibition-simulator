@@ -79,7 +79,7 @@ test('プレビューはプロジェクトを変更せず、10 mm・Altの1 mm�
   const preview = previewPartition(project, candidate);
   assert.equal(preview.valid, true);
   assert.equal(preview.partition.s, 3200);
-  assert.equal(preview.partition.width, 3000);
+  assert.equal(preview.partition.width, 2700);
   assert.equal(preview.partition.height, 5000);
   assert.equal(preview.partition.thickness, 200);
   assert.equal(previewPartition(project, candidate, true).partition.s, 3204);
@@ -88,14 +88,14 @@ test('プレビューはプロジェクトを変更せず、10 mm・Altの1 mm�
 
 test('壁の幅をライン内に収め、指した縦ラインの向きに合わせる', () => {
   const project = createProject();
-  assert.equal(previewPartition(project, { railId: 'rail-cross-3', s: 5 }).partition.s, 1500);
+  assert.equal(previewPartition(project, { railId: 'rail-cross-3', s: 5 }).partition.s, 1350);
   const result = previewPartition(project, { railId: 'rail-centre', s: 20000 });
   assert.equal(result.valid, true);
   assert.equal(partitionGeometry(result.partition, project.rails).tangent.x, 0);
   const rail = project.rails.find((r) => r.id === 'rail-cross-3');
   assert.equal(
     previewPartition(project, { railId: rail.id, s: 100000 }).partition.s,
-    rail.x2 - rail.x1 - 1500,
+    rail.x2 - rail.x1 - 1350,
   );
 });
 
@@ -127,10 +127,10 @@ test('同一直線で端同士が接する位置に吸着し、重なる位置�
   assert.equal(overlap.partition.s, 5700);
   assert.match(overlap.message, /可動壁 A/);
   assert.throws(() => assertPartitionClear(project, overlap.partition), /重なる/);
-  for (const s of [6150, 6300, 6450]) {
+  for (const s of [6000, 6150, 6300]) {
     const result = previewPartition(project, { railId, s });
     assert.equal(result.valid, true);
-    assert.equal(result.partition.s, 6300);
+    assert.equal(result.partition.s, 6150);
     assert.doesNotThrow(() => assertPartitionClear(project, result.partition));
   }
   assert.doesNotThrow(() => assertPartitionClear(project, wall, wall.id));
@@ -158,15 +158,15 @@ test('交差するラインでは厚みの側面へ吸着し、交差したま�
 test('既存壁の内側の面に吸着し、開口部の空間は壁として扱わない', () => {
   const project = createProject();
   const railId = 'rail-cross-3';
-  assert.equal(previewPartition(project, { railId, s: 1640 }).partition.s, 1500);
+  assert.equal(previewPartition(project, { railId, s: 1490 }).partition.s, 1350);
   assert.equal(
-    previewPartition(project, { railId, s: 7360 }).partition.s,
-    project.building.mainWidth - 1500,
+    previewPartition(project, { railId, s: 7510 }).partition.s,
+    project.building.mainWidth - 1350,
   );
   const openingRail = project.rails.find((rail) => rail.id === 'rail-cross-1');
   assert.ok(openingRail.z1 > project.building.eastDoorAt);
   assert.ok(openingRail.z1 < project.building.eastDoorAt + project.building.eastDoorWidth);
-  assert.equal(previewPartition(project, { railId: openingRail.id, s: 7360 }).partition.s, 7360);
+  assert.equal(previewPartition(project, { railId: openingRail.id, s: 7510 }).partition.s, 7510);
 });
 
 test('逆方向のラインと奇数幅でも重ならない最も近い1 mm単位の位置に吸着する', () => {
@@ -176,7 +176,7 @@ test('逆方向のラインと奇数幅でも重ならない最も近い1 mm単�
   addWall(project, rail.id, 3300, { width: 3001 });
   const result = previewPartition(project, { railId: 'reverse', s: 2700 });
   assert.equal(result.valid, true);
-  assert.equal(result.partition.s, rail.x2 - 6301);
+  assert.equal(result.partition.s, rail.x2 - 6151);
 });
 
 test('既に重なっている旧データは開けて、壁を重ならない場所へ移せる', () => {

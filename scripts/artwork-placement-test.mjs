@@ -202,7 +202,7 @@ try {
   await settle();
   assert.equal((await storedProject(page)).layouts[0].partitions.length, 1);
   assert.equal((await storedProject(page)).layouts[0].placements.length, 7);
-  assert.equal(await page.getByTestId('partition-width').inputValue(), '3000');
+  assert.equal(await page.getByTestId('partition-width').inputValue(), '2700');
   checks.push('partition-copy inventory rejection is atomic and preserves selection');
   assert.deepEqual(errors, []);
   const report = { status: 'passed', checks, browserErrors: errors };
