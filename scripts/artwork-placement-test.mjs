@@ -35,7 +35,7 @@ const field = async (name, value) => {
 };
 const settle = () => page.waitForTimeout(600);
 try {
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
+  await page.goto(process.env.APP_URL || 'http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
   await waitProject(page, (p) => p.artworks[0].quantity === 1);
   assert(await page.getByRole('button', { name: `${title}を配置`, exact: true }).isDisabled());
   await page.getByRole('button', { name: `${title}を編集`, exact: true }).click();
@@ -109,6 +109,7 @@ try {
   assert.equal((await storedProject(page)).artworks[0].quantity, 3);
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   checks.push('quantity cannot be reduced below placed count');
+  await page.getByRole('checkbox', { name: '全体を移動', exact: true }).uncheck();
   await page.getByRole('button', { name: '配置解除', exact: true }).click();
   await waitProject(page, (p) => count(p) === 2);
   await page.getByRole('button', { name: '平面', exact: true }).click();

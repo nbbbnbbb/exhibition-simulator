@@ -443,7 +443,7 @@ function App() {
   }, []);
   const [selectedSteelLineFace, setSelectedSteelLineFace] = useState(null);
   const [groupMoveEnabled, setGroupMoveEnabled] = useState(true);
-  const [selected, setSelected] = useState(['p-1']),
+  const [artworkSelection, setSelected] = useState(['p-1']),
     [mode, setMode] = useState('orbit'),
     [inspectorTab, setInspectorTab] = useState('placement'),
     [camera, setCamera] = useState(null);
@@ -520,6 +520,27 @@ function App() {
     queue = useRef(Promise.resolve());
   const layout = project.layouts.find((l) => l.id === project.activeLayoutId),
     compare = project.layouts.find((l) => l.id === compareId && l.id !== layout.id);
+  const artworkPlacementGroups = useMemo(() => {
+    const byArtwork = new Map();
+    const byPlacement = new Map();
+    for (const { id, artworkId } of layout.placements) {
+      if (!byArtwork.has(artworkId)) byArtwork.set(artworkId, new Set());
+      const group = byArtwork.get(artworkId);
+      group.add(id);
+      byPlacement.set(id, group);
+    }
+    return byPlacement;
+  }, [layout.placements]);
+  const selected = useMemo(() => {
+    if (!groupMoveEnabled) return artworkSelection;
+    const ids = new Set();
+    for (const id of artworkSelection) {
+      if (ids.has(id)) continue;
+      ids.add(id);
+      for (const member of artworkPlacementGroups.get(id) || []) ids.add(member);
+    }
+    return [...ids];
+  }, [artworkSelection, artworkPlacementGroups, groupMoveEnabled]);
   const parts = layout.partitions;
   const selectedPartitions = useMemo(
     () => partitionSelection.filter((id) => parts.some((p) => p.id === id)),
@@ -801,15 +822,34 @@ function App() {
         : h,
     );
   }, []);
-  const select = useCallback((id, multi = false, keepGroup = false) => {
-    setSelectedSceneObject(null);
-    cancelPartitionPlacement();
-    setSelectedSteelLineFace(null);
-    cancelSteelLine();
-    setSelectedSteelFrame(null);
-    setPartitionSelection(EMPTY_SELECTION);
-    setSelected((ids) => selectId(ids, id, multi, keepGroup));
-  }, []);
+  const select = useCallback(
+    (id, multi = false, keepGroup = false) => {
+      setSelectedSceneObject(null);
+      cancelPartitionPlacement();
+      setSelectedSteelLineFace(null);
+      cancelSteelLine();
+      setSelectedSteelFrame(null);
+      setPartitionSelection(EMPTY_SELECTION);
+      setSelected((ids) => {
+        if (!id) return [];
+        const group = groupMoveEnabled ? artworkPlacementGroups.get(id) : null;
+        const isMember = (value) => value === id || group?.has(value);
+        const wasSelected = ids.some(isMember);
+        if (multi) return wasSelected ? ids.filter((value) => !isMember(value)) : [...ids, id];
+        if (!keepGroup || !wasSelected) return [id];
+        if (group?.size > 1 && ids[0] !== id)
+          return [id, ...ids.filter((value) => !isMember(value))];
+        return ids;
+      });
+    },
+    [artworkPlacementGroups, groupMoveEnabled],
+  );
+  const artworkMoveIds = (id, multi) => {
+    if (!groupMoveEnabled) return [id];
+    if (selected.includes(id)) return selected;
+    const group = artworkPlacementGroups.get(id) || [id];
+    return multi ? [...selected, ...group] : [...group];
+  };
   const selectPartition = useCallback((id, multi = false, keepGroup = false) => {
     setSelectedSceneObject(null);
     cancelPartitionPlacement();
@@ -830,22 +870,25 @@ function App() {
     setSelectedSteelFrame(id);
     setInspectorTab('placement');
   }, []);
-  const openObjectMenu = useCallback((target) => {
-    if (!target) return closeContextMenu();
-    cancelPlacement();
-    cancelPartitionPlacement();
-    cancelSteelLine();
-    if (target.type === 'artwork-catalog') {
+  const openObjectMenu = useCallback(
+    (target) => {
+      if (!target) return closeContextMenu();
+      cancelPlacement();
+      cancelPartitionPlacement();
+      cancelSteelLine();
+      if (target.type === 'artwork-catalog') {
+        setContextTarget(target);
+        return;
+      }
+      if (target.type === 'artwork') select(target.id, false, true);
+      else if (target.type === 'partition') selectPartition(target.id, false, true);
+      else if (target.type === 'steel-line-face') selectSteelLineFace(target.id);
+      else if (target.type === 'scene-object') selectSceneObject(target.id);
+      else selectSteelFrame(target.id);
       setContextTarget(target);
-      return;
-    }
-    if (target.type === 'artwork') select(target.id, false, true);
-    else if (target.type === 'partition') selectPartition(target.id, false, true);
-    else if (target.type === 'steel-line-face') selectSteelLineFace(target.id);
-    else if (target.type === 'scene-object') selectSceneObject(target.id);
-    else selectSteelFrame(target.id);
-    setContextTarget(target);
-  }, []);
+    },
+    [select],
+  );
   const openSidebarMenu = useCallback(
     (event, type, id) => {
       event.preventDefault();
@@ -1192,7 +1235,7 @@ function App() {
           ...newArtworkBatch(d, placingArtworkId, candidate, placingArtworkBatch, ids),
         );
       });
-      setSelected(ids);
+      setSelected(groupMoveEnabled ? [ids[0]] : ids);
       setSelectedSteelFrame(null);
       setPartitionSelection(EMPTY_SELECTION);
       cancelPlacement();
@@ -1430,7 +1473,7 @@ function App() {
     }
     fileImport.current.value = '';
   }
-  const groupMoveControl = selected.length > 1 && (
+  const groupMoveControl = (
     <label className="check-label">
       <input
         type="checkbox"
@@ -1450,6 +1493,7 @@ function App() {
     onSelect: select,
     onObjectContextMenu: openObjectMenu,
     onMoveGroup: moveGroup,
+    artworkMoveIds,
     groupMoveEnabled,
     camera: mode === 'walk' ? camera : null,
     showDimensions: dimensions,
@@ -2012,7 +2056,7 @@ function App() {
                 onSelect={select}
                 onObjectContextMenu={openObjectMenu}
                 onMoveGroup={moveGroup}
-                groupMoveEnabled={groupMoveEnabled}
+                artworkMoveIds={artworkMoveIds}
                 onNotice={tell}
                 onCamera={setCamera}
                 placingArtworkId={placingArtworkId}
@@ -3053,7 +3097,7 @@ function App() {
               </p>
               <h3>02 / 壁に配置する</h3>
               <p>
-                ライブラリの＋で配置。作品を選び、壁面・起点からの中心距離・床からの下端高さを編集します。同じ壁面の作品を複数選択してドラッグすると、間隔・高さの関係を保ってまとめて移動できます。別の壁面へも移せます。赤い重なり位置では確定できません。3Dでは上下左右、平面図では壁に沿ってドラッグできます。通常10
+                ライブラリの＋で配置。作品を選び、壁面・起点からの中心距離・床からの下端高さを編集します。「全体を移動」がオンのとき、同じ作品の1点を選ぶと全配置が選択され、同じ壁面なら間隔・高さの関係を保って移動できます。オフでは1点ずつ動かせます。別の壁面へも移せます。赤い重なり位置では確定できません。3Dでは上下左右、平面図では壁に沿ってドラッグできます。通常10
                 mm、3DでAltを押すと1 mm刻み。
               </p>
               <h3>03 / 揃える・比較する</h3>

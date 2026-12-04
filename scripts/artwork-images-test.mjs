@@ -117,6 +117,7 @@ try {
   await seeColor('cyan');
   await seeColor('magenta', true);
   const builds = await page.locator('.scene-host').getAttribute('data-geometry-builds');
+  await page.getByRole('checkbox', { name: '全体を移動', exact: true }).uncheck();
   await page.getByRole('button', { name: 'この配置の画像を割り当て', exact: true }).click();
   await page.locator('.placement-image-list input[type=file]').setInputFiles({
     name: 'override.png',
