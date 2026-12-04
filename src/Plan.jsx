@@ -18,7 +18,7 @@ export default function Plan({
   onSelect,
   onObjectContextMenu,
   onMoveGroup,
-  groupMoveEnabled,
+  artworkMoveIds,
   camera,
   showDimensions = true,
   mini = false,
@@ -261,9 +261,8 @@ export default function Plan({
     }
     e.preventDefault();
     const wasSelected = selected.includes(p.id);
-    const ids = groupMoveEnabled && wasSelected ? [...selected] : [p.id];
-    if (groupMoveEnabled && multi && !wasSelected) ids.unshift(...selected);
-    if (!wasSelected && !multi) onSelect(p.id);
+    const ids = artworkMoveIds(p.id, multi);
+    if (!multi) onSelect(p.id, false, true);
     const w = ws.find((w) => w.id === p.wallId);
     const start = point(e);
     drag.current = {

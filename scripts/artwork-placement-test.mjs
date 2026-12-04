@@ -35,7 +35,7 @@ const field = async (name, value) => {
 };
 const settle = () => page.waitForTimeout(600);
 try {
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
+  await page.goto(process.env.APP_URL || 'http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
   await waitProject(page, (p) => p.artworks[0].quantity === 1);
   assert(await page.getByRole('button', { name: `${title}を配置`, exact: true }).isDisabled());
   await page.getByRole('button', { name: `${title}を編集`, exact: true }).click();
@@ -43,6 +43,8 @@ try {
   await page.getByRole('button', { name: '変更を保存', exact: true }).click();
   await waitProject(page, (p) => p.artworks[0].quantity === 3);
   checks.push('quantity field and unique-work addition disabled at 1/1');
+  await page.getByRole('button', { name: '平面', exact: true }).click();
+  await pointOnPlan(page, 100, 6000, true);
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
   await settle();
@@ -109,6 +111,7 @@ try {
   assert.equal((await storedProject(page)).artworks[0].quantity, 3);
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   checks.push('quantity cannot be reduced below placed count');
+  await page.getByRole('checkbox', { name: '全体を移動', exact: true }).uncheck();
   await page.getByRole('button', { name: '配置解除', exact: true }).click();
   await waitProject(page, (p) => count(p) === 2);
   await page.getByRole('button', { name: '平面', exact: true }).click();
@@ -180,12 +183,13 @@ try {
   checks.push('informational labels excluded from GLB');
   await page.getByRole('button', { name: '平面', exact: true }).click();
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
-  await addPartitionOnPlan(page);
+  await addPartitionOnPlan(page, 'rail-cross-3', 3000);
   let saved = await waitProject(page, (p) => p.layouts[0].partitions.length === 1);
   const rail = saved.rails.find((r) => r.id === 'rail-cross-3');
+  const partition = saved.layouts[0].partitions[0];
   const work = saved.artworks.find((a) => a.id.endsWith('-goda-gibbon'));
   await page.getByRole('button', { name: /^作品 \d/ }).click();
-  await placeOnPlan(page, work.title, saved.building.mainWidth / 2, rail.z1 - 120);
+  await placeOnPlan(page, work.title, partition.s, rail.z1 - 120);
   saved = await waitProject(page, (p) => p.layouts[0].placements.length === 7);
   assert.equal(
     saved.layouts[0].placements.at(-1).wallId,

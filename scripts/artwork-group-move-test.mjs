@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import * as THREE from 'three';
-import { createProject, walls } from '../src/domain.js';
+import { createProject, positionOnWall, walls } from '../src/domain.js';
 import {
   addPartitionOnPlan,
   pointOnPlan,
@@ -51,6 +51,7 @@ function checked(message) {
   console.log(message);
 }
 const ps = (p) => p.layouts[0].placements;
+const draggedWest = (p) => p[0].wallId === 'west' && Math.abs(p[0].s - 9400) <= 20;
 const seed = createProject();
 seed.name = '複数作品のドラッグ検証';
 Object.assign(ps(seed)[0], { s: 10000, bottom: 900 });
@@ -59,6 +60,10 @@ ps(seed)[2].s = 23000;
 seed.artworkLabels.enabled = false;
 seed.layouts[0].lighting.spots = false;
 const original = structuredClone(ps(seed));
+const repeated = structuredClone(seed);
+repeated.name = '同じ作品の複数配置を自動選択';
+ps(repeated)[1].artworkId = ps(repeated)[0].artworkId;
+repeated.artworks.find((art) => art.id === ps(repeated)[0].artworkId).quantity = 2;
 
 async function put(project = seed) {
   await page.evaluate(
@@ -148,28 +153,49 @@ async function begin3D(from, to, camera, count = 2) {
     count,
   );
 }
-async function northCamera() {
+async function westCamera() {
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await page
-    .locator('.inspector-tabs')
-    .getByRole('button', { name: '照明・日照', exact: true })
-    .click();
-  await page.getByRole('button', { name: '北窓側から見る', exact: true }).click();
-  await page.waitForFunction(
-    () => Math.abs(Number(document.querySelector('.mini-map svg').dataset.cameraZ) - 1800) < 2,
-  );
+  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  const west = walls(seed.building).find((wall) => wall.id === 'west');
+  const artwork = seed.artworks.find((art) => art.id === original[0].artworkId);
+  const { x, y, z } = positionOnWall(west, original[0].s, original[0].bottom, artwork);
   const camera = new THREE.PerspectiveCamera(50, 1, 0.03, 250);
-  camera.position.set(seed.building.mainWidth / 2000, 1.6, 1.8);
-  camera.lookAt(seed.building.mainWidth / 2000, 1.6, 20);
+  camera.position.set(x / 1000 + 3, y / 1000, z / 1000);
+  camera.lookAt(x / 1000, y / 1000, z / 1000);
   return camera;
 }
 
 try {
   await page.goto('http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
   await waitProject(page, (p) => p.artworks.length >= 4);
+  const groupMove = page.getByRole('checkbox', { name: '全体を移動', exact: true });
+  await put(repeated);
+  await select(['p-3']);
+  await select(['p-2']);
+  assert.equal(await groupMove.isChecked(), true);
+  await page.getByText('2点をまとめて移動', { exact: true }).waitFor();
+  assert.equal(await page.getByTestId('position-s').inputValue(), '12000');
+  await groupMove.uncheck();
+  await page.getByText('1 点選択', { exact: false }).waitFor();
+  await beginPlan(100, 12000, 100, 14500, 1);
+  await page.mouse.up();
+  let saved = await waitPlacements((p) => p[1].s === 14500);
+  assert.deepEqual(saved[0], ps(repeated)[0]);
+  await groupMove.check();
+  await select(['p-3']);
+  await beginPlan(100, 10000, 100, 11000);
+  assert.equal((await preview()).count, 2);
+  await page.mouse.up();
+  saved = await waitPlacements((p) => p[0].s === 11000);
+  assert.equal(saved[1].s, 15500);
+  assert.equal(saved[1].bottom - saved[0].bottom, 550);
+  assert.deepEqual(saved.slice(2), ps(repeated).slice(2));
+  checked(
+    'plan: clicking either repeated placement selects the whole work, off keeps the clicked copy, and direct drag moves the group',
+  );
+
   await put();
   await select();
-  const groupMove = page.getByRole('checkbox', { name: '全体を移動', exact: true });
   assert.equal(await groupMove.isChecked(), true);
   await page.getByText('2点をまとめて移動', { exact: true }).waitFor();
   await page.keyboard.down('Shift');
@@ -182,7 +208,7 @@ try {
   assert.equal(await page.locator('.plan-panel .plan-art[opacity="0.15"]').count(), 2);
   await unchanged();
   await page.mouse.up();
-  let saved = await waitPlacements((p) => p[0].s === 13000);
+  saved = await waitPlacements((p) => p[0].s === 13000);
   verifyGroup(saved, 'west');
   assert.equal(saved[0].bottom, original[0].bottom);
   await page.getByRole('button', { name: '元に戻す', exact: true }).click();
@@ -285,61 +311,65 @@ try {
   await unchanged();
   checked('plan: mixed-wall source selection is rejected with an explanation');
 
+  await put(repeated);
+  await select(['p-1']);
+  let camera = await westCamera();
+  await select(['p-3']);
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await begin3D({ x: 0.044, y: 1.45, z: 10 }, { x: 0, y: 2, z: 9.4 }, camera);
+  assert.equal((await preview()).count, 2);
+  await page.mouse.up();
+  saved = await waitPlacements(draggedWest);
+  verifyGroup(saved, 'west');
+  assert.equal(saved[0].artworkId, saved[1].artworkId);
+  checked('3D: dragging a previously unselected repeated placement moves all its copies');
+
   await put();
   await select();
-  let camera = await northCamera();
+  camera = await westCamera();
   await groupMove.uncheck();
-  await begin3D(
-    { x: 0.044, y: 1.45, z: 10 },
-    { x: seed.building.mainWidth / 1000, y: 2.0, z: 10 },
-    camera,
-    1,
-  );
+  await begin3D({ x: 0.044, y: 1.45, z: 10 }, { x: 0, y: 2, z: 9.4 }, camera, 1);
   assert.equal((await preview()).count, 1);
   await page.mouse.up();
-  saved = await waitPlacements((p) => p[0].wallId === 'east');
+  saved = await waitPlacements(draggedWest);
   assert.deepEqual(saved.slice(1), original.slice(1));
   assert.equal(await groupMove.isChecked(), false);
   checked('3D: off moves only the dragged work while keeping the multi-selection');
 
   await put();
   await select();
-  camera = await northCamera();
-  await begin3D(
-    { x: 0.044, y: 1.45, z: 10 },
-    { x: seed.building.mainWidth / 1000, y: 2.0, z: 10 },
-    camera,
-  );
+  camera = await westCamera();
+  await begin3D({ x: 0.044, y: 1.45, z: 10 }, { x: 0, y: 2, z: 9.4 }, camera);
   pending = await preview();
-  assert.equal(pending.wallId, 'east');
+  assert.equal(pending.wallId, 'west');
   assert.equal(pending.valid, true);
   assert.equal(pending.count, 2);
   await unchanged();
   await page.screenshot({ path: `${output}/3d-group-preview.png`, fullPage: true });
   await page.mouse.up();
-  saved = await waitPlacements((p) => p[0].wallId === 'east');
-  verifyGroup(saved, 'east', -1);
+  saved = await waitPlacements(draggedWest);
+  verifyGroup(saved, 'west');
   assert.equal(saved[0].bottom, pending.bottom);
   assert.ok(
     saved[0].bottom > original[0].bottom + 400,
     '3D drag must change height for the entire group',
   );
-  checked('3D: cross-wall drag shows every member and preserves horizontal/vertical offsets');
+  checked('3D: drag shows every member and preserves horizontal/vertical offsets');
 
   const beforeCancel = structuredClone(saved);
   await begin3D(
     {
-      x: seed.building.mainWidth / 1000 - 0.044,
+      x: 0.044,
       y: (saved[0].bottom + 550) / 1000,
-      z: (saved[0].s + 6250) / 1000,
+      z: saved[0].s / 1000,
     },
-    { x: 0, y: 2.2, z: 15 },
+    { x: 0, y: 2.2, z: 9 },
     camera,
   );
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await unchanged(beforeCancel);
-  checked('3D: Escape cancels a cross-wall group preview without saving');
+  checked('3D: Escape cancels a group preview without saving');
 
   await put();
   await select();
