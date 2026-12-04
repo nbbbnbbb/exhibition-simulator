@@ -14,6 +14,7 @@ import {
   placementImage,
 } from './artworkPlacement.js';
 import { clearArtworkLabel, updateArtworkLabels } from './artworkLabels3D.js';
+import { createArtworkTextures, setArtworkTexture } from './artworkTextures3D.js';
 import { createArtworkOverlayPreview } from './artworkOverlayPreview.js';
 import { pickSceneObject } from './objectPicking.js';
 import { makeSceneObject, highlightSceneObject } from './SceneObjects3D.js';
@@ -57,6 +58,8 @@ const walkKeys = [
   'ArrowLeft',
   'ArrowRight',
 ];
+
+const withoutImage = ({ image, ...fields }) => fields;
 
 function artworkFrameGeometry(width, height, depth, faceWidth, faceHeight) {
   // Leave an opening in the front so the image and the frame never share a depth sample.
@@ -189,10 +192,10 @@ export const Scene = forwardRef(function Scene(
       JSON.stringify([
         project.building,
         project.rails,
-        project.artworks,
-        project.layouts.find((l) => l.id === project.activeLayoutId)?.placements,
+        project.artworks.map(withoutImage),
+        project.layouts.find((l) => l.id === project.activeLayoutId)?.placements.map(withoutImage),
         project.layouts.find((l) => l.id === project.activeLayoutId)?.partitions,
-        compare?.placements,
+        compare?.placements.map(withoutImage),
         compare?.partitions,
         project.layouts.find((l) => l.id === project.activeLayoutId)?.sceneObjects,
         compare?.sceneObjects,
@@ -204,6 +207,10 @@ export const Scene = forwardRef(function Scene(
         compare?.steelLineMembranes,
       ]),
     [project, compare],
+  );
+  const artworkById = useMemo(
+    () => new Map(project.artworks.map((a) => [a.id, a])),
+    [project.artworks],
   );
   const labelKey = JSON.stringify(labelSettings);
   useImperativeHandle(ref, () => ({
@@ -345,9 +352,13 @@ export const Scene = forwardRef(function Scene(
         const group = new THREE.Group();
         group.name = 'MA exhibition (metres)';
         const artworks = e.artGroup.clone(true);
+        const maps = new Set();
         artworks.traverse((mesh) => {
           const surface = e.artworkSurfaces.get(mesh.userData.placementId);
-          if (surface && mesh.geometry === surface.image.geometry) mesh.material = surface.material;
+          if (surface && mesh.geometry === surface.image.geometry) {
+            mesh.material = surface.material.clone();
+            if (mesh.material.map) maps.add(mesh.material.map);
+          }
         });
         group.add(e.world.clone(true), artworks);
         const fixtures = new THREE.Group();
@@ -365,6 +376,7 @@ export const Scene = forwardRef(function Scene(
         });
         ui.forEach((o) => o.removeFromParent());
         group.updateMatrixWorld(true);
+        await e.artworkTextures.waitFor(maps);
         const result = await new GLTFExporter().parseAsync(group, { binary: true });
         const url = URL.createObjectURL(new Blob([result], { type: 'model/gltf-binary' }));
         const a = document.createElement('a');
@@ -377,9 +389,11 @@ export const Scene = forwardRef(function Scene(
         onNotice(`GLBを書き出せません：${err.message}`);
       }
     },
-    screenshot() {
+    async screenshot() {
       const e = engine.current;
       if (!e) return;
+      await e.artworkTextures.waitFor();
+      if (engine.current !== e) return;
       e.renderScene();
       const a = document.createElement('a');
       a.download = 'MA-view.png';
@@ -563,8 +577,7 @@ export const Scene = forwardRef(function Scene(
     gridHelper.material.transparent = true;
     gridHelper.material.opacity = 0.3;
     scene.add(gridHelper);
-    const textures = new Map();
-    const loader = new THREE.TextureLoader();
+    const artworkTextures = createArtworkTextures(renderer, invalidate);
     const ray = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     const keys = new Set();
@@ -598,6 +611,7 @@ export const Scene = forwardRef(function Scene(
       ceiling,
       artGroup,
       artworkSurfaces,
+      comparisonArtworkImages: new Map(),
       partitionMeshes,
       objectGroups: new Map(),
       frameGroups: new Map(),
@@ -628,8 +642,7 @@ export const Scene = forwardRef(function Scene(
       workPlaneOutline,
       planeControls,
       gridHelper,
-      textures,
-      loader,
+      artworkTextures,
       spawn() {
         const c = current.current,
           b = c.project.building,
@@ -1718,7 +1731,7 @@ export const Scene = forwardRef(function Scene(
           }
         }
       });
-      textures.forEach((t) => t.dispose());
+      artworkTextures.retain(new Set());
       renderer.dispose();
       renderer.domElement.remove();
       engine.current = null;
@@ -1769,14 +1782,8 @@ export const Scene = forwardRef(function Scene(
     e.hiddenArtwork.clear();
     clear(e.artGroup);
     clear(e.ghostGroup);
+    e.comparisonArtworkImages.clear();
     const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
-    const used = new Set(project.artworks.map((a) => a.image));
-    for (const p of layout.placements) if (p.image) used.add(p.image);
-    for (const [key, texture] of e.textures)
-      if (!used.has(key)) {
-        texture.dispose();
-        e.textures.delete(key);
-      }
     const b = project.building;
     const ws = walls(b, layout.partitions, project.rails);
     const material = (color, options = {}) =>
@@ -2069,7 +2076,7 @@ export const Scene = forwardRef(function Scene(
       '#b2b3a6',
     );
     function artMesh(p, ghost = false, wallList = ws) {
-      const a = project.artworks.find((a) => a.id === p.artworkId),
+      const a = artworkById.get(p.artworkId),
         w = wallList.find((w) => w.id === p.wallId);
       if (!a || !w) return;
       const g = new THREE.Group(),
@@ -2077,21 +2084,39 @@ export const Scene = forwardRef(function Scene(
       g.position.set(m(pos.x), m(pos.y), m(pos.z));
       g.rotation.y = pos.rotation;
       g.userData.placementId = p.id;
-      if (ghost) {
-        const edges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(new THREE.BoxGeometry(m(a.width), m(a.height), m(a.depth))),
-          new THREE.LineBasicMaterial({ color: '#b17bc4', transparent: true, opacity: 0.6 }),
-        );
-        g.add(edges);
-        e.ghostGroup.add(g);
-        return;
-      }
       const width = m(a.width);
       const height = m(a.height);
       const depth = m(a.depth);
       const inset = Math.min(0.004, width / 4, height / 4);
       const faceWidth = width - 2 * inset;
       const faceHeight = height - 2 * inset;
+      if (ghost) {
+        const box = new THREE.BoxGeometry(width, height, depth);
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(box),
+          new THREE.LineBasicMaterial({ color: '#b17bc4', transparent: true, opacity: 0.6 }),
+        );
+        box.dispose();
+        const image = new THREE.Mesh(
+          new THREE.PlaneGeometry(faceWidth, faceHeight),
+          new THREE.MeshBasicMaterial({
+            toneMapped: false,
+            transparent: true,
+            opacity: 0.48,
+            depthWrite: false,
+            // Give the active work priority when both layouts share a position.
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 2,
+          }),
+        );
+        image.position.z = depth / 2;
+        image.visible = false;
+        g.add(edges, image);
+        e.comparisonArtworkImages.set(p.id, image);
+        e.ghostGroup.add(g);
+        return;
+      }
       const frame = new THREE.Mesh(
         artworkFrameGeometry(width, height, depth, faceWidth, faceHeight),
         material('#514b3e'),
@@ -2099,19 +2124,10 @@ export const Scene = forwardRef(function Scene(
       frame.userData.placementId = p.id;
       frame.castShadow = true;
       g.add(frame);
-      const source = placementImage(p, a);
-      let tex = e.textures.get(source);
-      if (source && !tex) {
-        tex = e.loader.load(source, e.invalidate);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = Math.min(8, e.renderer.capabilities.getMaxAnisotropy());
-        e.textures.set(source, tex);
-      }
       const image = new THREE.Mesh(
         new THREE.PlaneGeometry(faceWidth, faceHeight),
         new THREE.MeshStandardMaterial({
-          map: tex || null,
-          color: source ? '#ffffff' : '#eee9de',
+          color: '#eee9de',
           roughness: 0.95,
           metalness: 0,
         }),
@@ -2406,10 +2422,11 @@ export const Scene = forwardRef(function Scene(
       return;
     }
     for (const p of items) {
-      const art = project.artworks.find((a) => a.id === p.artworkId);
+      const art = artworkById.get(p.artworkId);
       if (!art) continue;
       const group = new THREE.Group();
       group.userData.placementId = p.id;
+      group.userData.artworkId = art.id;
       const frame = new THREE.Mesh(
         new THREE.BoxGeometry(m(art.width), m(art.height), m(art.depth)),
         new THREE.MeshBasicMaterial({
@@ -2420,17 +2437,9 @@ export const Scene = forwardRef(function Scene(
           depthWrite: false,
         }),
       );
-      const source = placementImage(p, art);
-      let texture = e.textures.get(source);
-      if (source && !texture) {
-        texture = e.loader.load(source, e.invalidate);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        e.textures.set(source, texture);
-      }
       const image = new THREE.Mesh(
         new THREE.PlaneGeometry(m(art.width), m(art.height)),
         new THREE.MeshBasicMaterial({
-          map: texture || null,
           toneMapped: false,
           color: '#ffffff',
           transparent: true,
@@ -2446,12 +2455,54 @@ export const Scene = forwardRef(function Scene(
       group.add(frame, image, edge);
       g.add(group);
     }
+  }, [placingArtworkId, placingArtworkBatch, movingPlacementId, movingPlacementIds, geometryKey]);
+  useEffect(() => {
+    const e = engine.current;
+    if (!e) return;
+    const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
+    const used = new Set();
+    function textureFor(placement, art) {
+      const texture = e.artworkTextures.get(placementImage(placement, art));
+      if (texture) used.add(texture);
+      return texture;
+    }
+    for (const placement of layout.placements) {
+      const surface = e.artworkSurfaces.get(placement.id);
+      if (!surface) continue;
+      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      const color = texture ? '#ffffff' : '#eee9de';
+      setArtworkTexture(surface.material, texture);
+      surface.material.color.set(color);
+      if (surface.image.material !== surface.material) {
+        setArtworkTexture(surface.image.material, texture);
+        surface.image.material.color.set(color);
+      }
+    }
+    for (const placement of compare?.placements || []) {
+      const image = e.comparisonArtworkImages.get(placement.id);
+      if (!image) continue;
+      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      setArtworkTexture(image.material, texture);
+      image.visible = !!texture;
+    }
+    if (e.previewGroup.children.length) {
+      const placements = new Map(layout.placements.map((p) => [p.id, p]));
+      for (const group of e.previewGroup.children) {
+        const art = artworkById.get(group.userData.artworkId);
+        const placement = placingArtworkId ? null : placements.get(group.userData.placementId);
+        setArtworkTexture(group.children[1].material, textureFor(placement, art));
+      }
+    }
+    e.artworkTextures.retain(used);
   }, [
+    project,
+    compare,
+    artworkById,
+    geometryKey,
     placingArtworkId,
     placingArtworkBatch,
     movingPlacementId,
     movingPlacementIds,
-    project.artworks,
   ]);
   useEffect(() => {
     const e = engine.current;
