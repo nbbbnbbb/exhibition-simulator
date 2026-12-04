@@ -1171,6 +1171,24 @@ select {
   color: #9da78f;
   line-height: 1.8;
 }
+.artwork-form {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.artwork-form .intake-crop h2 {
+  font-size: 16px;
+}
+.artwork-form:disabled .intake-crop-frame {
+  pointer-events: none;
+}
+.artwork-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .upload-zone {
   width: 100%;
   height: 185px;
