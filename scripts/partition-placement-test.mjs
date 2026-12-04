@@ -8,7 +8,7 @@ import { pointOnPlan, storedProject, waitProject } from './placement-test-helper
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
   headless: true,
-  args: ['--enable-webgl', '--use-angle=swiftshader'],
+  args: ['--enable-webgl', `--use-angle=${process.env.PLAYWRIGHT_ANGLE || 'swiftshader'}`],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1080 } });
 page.setDefaultTimeout(45000);
@@ -54,14 +54,14 @@ const preview = () =>
     valid: el.dataset.partitionPreviewValid === 'true',
   }));
 const undo = () => page.getByRole('button', { name: '元に戻す', exact: true }).click();
-async function at3D(project, x, z, click = false) {
+async function at3D(project, x, z, click = false, y = 0) {
   const rect = await page.locator('canvas').boundingBox();
   const b = project.building;
   const camera = new THREE.PerspectiveCamera(50, rect.width / rect.height, 0.03, 250);
   camera.position.set(b.mainWidth / 1000 + 22, 29, b.length / 1000 + 13);
   camera.lookAt((b.mainWidth - b.overallWidth) / 4000, 0, b.length / 2000);
   camera.updateMatrixWorld();
-  const p = new THREE.Vector3(x / 1000, 0, z / 1000).project(camera);
+  const p = new THREE.Vector3(x / 1000, y, z / 1000).project(camera);
   const screen = {
     x: rect.x + ((p.x + 1) * rect.width) / 2,
     y: rect.y + ((1 - p.y) * rect.height) / 2,
@@ -171,8 +171,22 @@ try {
   assert.equal(parts(saved)[1].s, pending.s);
   assert.equal(parts(saved)[1].railId, rail.id);
   assert.equal(await host.getAttribute('data-placing-partition'), 'false');
+
+  await at3D(project, 6300, rail.z1, false, 2.5);
+  await page.mouse.down();
+  await at3D(project, 5200, rail.z1, false, 2.5);
+  await page.getByText('可動壁を移動中', { exact: true }).waitFor();
+  await page
+    .locator('.drag-feedback.invalid')
+    .getByText(/と重なる位置には配置できません/)
+    .waitFor();
+  await page.mouse.up();
+  await page.getByText(/と重なる位置には配置できません/).waitFor();
+  check('3D: drag into an overlap and reject release there');
+
   await page.reload({ waitUntil: 'networkidle' });
-  await waitProject(page, (p) => parts(p).length === 2);
+  const restored = await waitProject(page, (p) => parts(p).length === 2);
+  assert.deepEqual(parts(restored), parts(saved));
   assert.equal(await host.getAttribute('data-placing-partition'), 'false');
   check('3D: reject overlapping placement, snap to the adjacent wall, persist after reload');
 
@@ -201,7 +215,7 @@ try {
   await waitProject(page, (p) => parts(p)[1]?.railId === rail.id);
   check('plan: drag through an overlapping position, reject release there, and move past it');
 
-  await plan.locator(`[data-partition-id="${parts(saved)[1].id}"] polygon`).click();
+  await pointOnPlan(page, 6300, rail.z1, true);
   const center = page.getByTestId('partition-s');
   await center.fill('5000');
   await center.press('Tab');
