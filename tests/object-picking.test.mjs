@@ -4,12 +4,19 @@ import * as THREE from 'three';
 import { createProject } from '../src/domain.js';
 import { newSteelFrame } from '../src/steelFrames.js';
 import { makeSteelFrame } from '../src/SteelFrames3D.js';
-import { pickContextObject } from '../src/objectPicking.js';
+import { pickSceneObject } from '../src/objectPicking.js';
 
 const hit = (distance, userData = {}, material = { colorWrite: true }) => ({
   distance,
   object: { userData, material },
 });
+
+function pickContextObject(world, art) {
+  const target = pickSceneObject(world, art);
+  if (!target) return null;
+  const { hit, ...object } = target;
+  return object;
+}
 
 test('見えている鉄骨・ライン膜・作品・可動壁を選び、遮蔽物の奥や膜のない自動面を選ばない', () => {
   const steel = hit(5, { steelFrameId: 'line', uiOnly: true }, { colorWrite: false });
@@ -66,4 +73,34 @@ test('実際の3Dフレームの膜に当たった光線は、面番号0を保�
   const bare = makeSteelFrame(frame, project);
   bare.updateMatrixWorld(true);
   assert.equal(pickContextObject(ray.intersectObject(bare, true), []), null);
+});
+
+test('非表示の梁・材質と選択枠を除外し、左右クリックで作品を拾う', () => {
+  const work = hit(5, { placementId: 'art' });
+  const beam = hit(1);
+  beam.object.parent = { visible: false };
+  const outline = hit(2, { editorOnly: true });
+  const invisibleMaterial = hit(3, {}, { colorWrite: true, visible: false });
+  const hiddenRoof = hit(4, {}, { colorWrite: false });
+  for (const select of [false, true]) {
+    assert.equal(
+      pickSceneObject([beam, outline, invisibleMaterial, hiddenRoof], [work], { select }).hit,
+      work,
+    );
+    assert.equal(pickSceneObject([hit(4)], [work], { select }), null);
+  }
+  work.object.parent = { visible: false };
+  assert.equal(pickSceneObject([], [work]), null);
+});
+
+test('実物を遮らず、空の面は左クリックのみで選択できる', () => {
+  const part = hit(4, { partitionId: 'part' });
+  const emptyFace = hit(
+    2,
+    { steelLineFaceId: 'face', steelLineMembrane: false },
+    { transparent: true, opacity: 0.045 },
+  );
+  assert.equal(pickSceneObject([emptyFace, part], []).id, 'part');
+  assert.equal(pickSceneObject([emptyFace, part], [], { select: true }).id, 'face');
+  assert.equal(pickSceneObject([emptyFace, part], [], { select: true, walk: true }), null);
 });

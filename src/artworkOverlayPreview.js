@@ -16,9 +16,11 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
   let height = 0;
   let dirty = true;
   let active = false;
+  let painted = [];
 
   function clear() {
     canvas?.remove();
+    painted = [];
     if (active) {
       for (const { overlay } of surfaces.values()) {
         if (overlay) overlay.visible.value = true;
@@ -41,6 +43,7 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
     )
       return;
     active = true;
+    painted = [];
     dirty = false;
     lastView.copy(camera.matrixWorld);
     lastProjection.copy(camera.projectionMatrix);
@@ -70,6 +73,7 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
       candidates.push({
         x: ((screen.x + 1) * width) / 2,
         y: ((1 - screen.y) * height) / 2,
+        id,
         image,
         overlay,
         distance: point.distanceTo(origin),
@@ -111,7 +115,6 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
       });
     }
     candidates.sort((a, b) => Number(b.selected) - Number(a.selected) || a.distance - b.distance);
-    const painted = [];
     const metrics = new Map();
     const maxWidth = Math.min(320, width * 0.65);
     const halfHeight = settings.fontSize * 0.7;
@@ -160,7 +163,7 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
       ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);
       item.overlay.visible.value = false;
-      painted.push({ x, y, halfWidth, halfHeight });
+      painted.push({ id: item.id, x, y, halfWidth, halfHeight });
     }
     if (painted.length && !canvas.parentNode) host.appendChild(canvas);
     if (!painted.length) canvas.remove();
@@ -168,6 +171,15 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
 
   return {
     draw,
+    pick(clientX, clientY) {
+      if (!canvas?.parentNode) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = ((clientX - rect.left) * width) / rect.width;
+      const y = ((clientY - rect.top) * height) / rect.height;
+      return painted.find(
+        (p) => Math.abs(x - p.x) <= p.halfWidth && Math.abs(y - p.y) <= p.halfHeight,
+      )?.id;
+    },
     resize(w, h) {
       width = w;
       height = h;

@@ -48,7 +48,7 @@ import {
   mergeCatalog,
 } from './catalog.js';
 import { PartitionLibrary, PartitionInspector, RailEditor } from './Partitions.jsx';
-import { previewPartition } from './partitionPlacement.js';
+import { assertPartitionClear } from './partitionPlacement.js';
 import {
   createProject,
   validateProject,
@@ -60,6 +60,7 @@ import {
   uid,
   format,
   fitPartition,
+  partitionGeometry,
 } from './domain.js';
 import { readProject, saveProject, readImage, download } from './storage.js';
 import {
@@ -1004,15 +1005,21 @@ function App() {
   }
   function commitPartition(candidate) {
     if (!placingPartition) return;
-    const result = previewPartition(project, candidate, true);
-    if (!result.valid) return tell(result.message);
     const id = uid();
+    const fit = (d) => {
+      const next = fitPartition(candidate, d.building, d.rails);
+      assertPartitionClear(d, next);
+      return next;
+    };
+    try {
+      fit(project);
+    } catch (err) {
+      return tell(err.message);
+    }
     update((d) => {
       const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-      const next = previewPartition(d, candidate, true);
-      if (!next.valid) throw new Error(next.message);
       l.partitions.push({
-        ...next.partition,
+        ...fit(d),
         id,
         name: `可動壁 ${String(l.partitions.length + 1).padStart(2, '0')}`,
       });
@@ -1028,6 +1035,8 @@ function App() {
         if (i < 0) return;
         const current = l.partitions[i];
         const next = fitPartition({ ...current, ...changes }, d.building, d.rails);
+        if (['railId', 's', 'width', 'thickness'].some((key) => next[key] !== current[key]))
+          assertPartitionClear(d, next, id);
         l.partitions[i] = next;
         if (next.width === current.width && next.height === current.height) return;
         l.placements = l.placements.map((p) =>
@@ -1048,13 +1057,13 @@ function App() {
     const id = uid();
     const duplicateInto = (d) => {
       const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-      l.partitions.push(
-        fitPartition(
-          { ...part, id, name: `${part.name} コピー`, s: part.s + part.width + 500 },
-          d.building,
-          d.rails,
-        ),
+      const copy = fitPartition(
+        { ...part, id, name: `${part.name} コピー`, s: part.s + part.width + 500 },
+        d.building,
+        d.rails,
       );
+      assertPartitionClear(d, copy);
+      l.partitions.push(copy);
       const copies = l.placements
         .filter((p) => p.wallId.startsWith(`partition:${part.id}:`))
         .map((p) => ({
@@ -1080,7 +1089,14 @@ function App() {
       const next = structuredClone(project);
       next.rails = rails;
       for (const l of next.layouts) {
-        l.partitions = l.partitions.map((p) => fitPartition(p, next.building, rails));
+        const fitted = l.partitions.map((p) => fitPartition(p, next.building, rails));
+        for (const [i, part] of fitted.entries()) {
+          const before = partitionGeometry(l.partitions[i], project.rails);
+          const after = partitionGeometry(part, rails);
+          if (before.x !== after.x || before.z !== after.z || before.rotation !== after.rotation)
+            assertPartitionClear(next, part, part.id, fitted);
+        }
+        l.partitions = fitted;
         l.placements = l.placements.map((p) =>
           fitPlacement(
             p,

@@ -87,7 +87,7 @@ async function beginBatch() {
   await page.locator('.placement-banner').waitFor();
 }
 async function at3D(camera, point, button) {
-  const box = await page.locator('canvas').boundingBox();
+  const box = await page.getByTestId('three-canvas').boundingBox();
   camera.aspect = box.width / box.height;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
@@ -101,16 +101,10 @@ async function at3D(camera, point, button) {
   await page.mouse.move(x, y);
   if (button) await page.mouse.click(x, y, { button });
 }
-async function waitForCamera(camera) {
-  await page.waitForFunction(
-    ({ x, z }) => {
-      const { cameraX, cameraZ } = document.querySelector('.mini-map svg').dataset;
-      return Math.abs(Number(cameraX) - x) < 15 && Math.abs(Number(cameraZ) - z) < 15;
-    },
-    { x: camera.position.x * 1000, z: camera.position.z * 1000 },
-    { polling: 100 },
+const waitForFrame = () =>
+  page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
-}
 try {
   await page.goto(process.env.MA_TEST_URL || 'http://127.0.0.1:5173/', {
     waitUntil: 'networkidle',
@@ -150,6 +144,19 @@ try {
   check(
     'plan: artwork right-click menu, full metadata, placement-only deletion, one-step Undo, keyboard dismissal',
   );
+  const planBox = await original().boundingBox();
+  await page.mouse.move(planBox.x + planBox.width / 2, planBox.y + planBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(planBox.x + planBox.width / 2, planBox.y + planBox.height / 2 + 12);
+  const plan = page.locator('.plan-panel .plan-svg');
+  await plan.and(page.locator('[data-moving-artwork="true"]')).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.mouse.up();
+  assert.deepEqual(layout(await storedProject(page)).placements, seed.layouts[0].placements);
+  await original().click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '作品情報を表示' }).waitFor();
+  await page.keyboard.press('Escape');
+  check('plan: a focus loss cancels the drag and the same artwork opens its menu immediately');
 
   await page.getByRole('button', { name: `${title}をまとめて配置`, exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'キャンセル', exact: true }).click();
@@ -244,9 +251,16 @@ try {
     pos.z / 1000 + wall.normal.z * 3,
   );
   focused.lookAt(pos.x / 1000, pos.y / 1000, pos.z / 1000);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
+  await waitForFrame();
+  await at3D(focused, [pos.x, pos.y, pos.z]);
+  await page.mouse.down();
+  await at3D(focused, [pos.x, pos.y, pos.z + 140]);
+  await page.locator('.scene-host[data-moving-placement="p-1"]').waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.mouse.up();
+  await page.locator('.scene-host[data-moving-placement=""]').waitFor();
+  assert.deepEqual(layout(await storedProject(page)).placements, seed.layouts[0].placements);
+  check('3D: a focus loss restores artwork visibility and ends the drag without moving it');
   await at3D(focused, [pos.x, pos.y, pos.z], 'right');
   await menu().getByRole('menuitem', { name: '作品情報を表示', exact: true }).click();
   info = page.getByRole('dialog', { name: '作品情報', exact: true });
@@ -298,7 +312,7 @@ try {
     g = partitionGeometry(seed.layouts[0].partitions[0], seed.rails);
   overview.position.set(b.mainWidth / 1000 + 22, 29, b.length / 1000 + 13);
   overview.lookAt((b.mainWidth - b.overallWidth) / 4000, 0, b.length / 2000);
-  await waitForCamera(overview);
+  await waitForFrame();
   await at3D(overview, [g.x, 1500, g.z], 'right');
   await menu().getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
   confirm = page.getByRole('dialog', { name: '可動壁を削除しますか', exact: true });
@@ -316,7 +330,7 @@ try {
   const vertical = seed.rails.find((r) => r.id === 'rail-centre');
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.getByRole('button', { name: '全体を表示', exact: true }).click();
-  await waitForCamera(overview);
+  await waitForFrame();
   await at3D(overview, [g.x, 2500, g.z]);
   await page.mouse.down();
   await at3D(overview, [vertical.x1, 0, g.z + 3700]);
@@ -338,6 +352,15 @@ try {
     const planWindow = document.querySelector('.plan-window');
     return planWindow && getComputedStyle(planWindow).display === 'flex';
   });
+  const popupArtwork = popup.locator('[data-placement-id="p-1"]');
+  await popupArtwork.click({ button: 'right' });
+  await popup.getByRole('menuitem', { name: '作品情報を表示' }).waitFor();
+  await popup.keyboard.press('Escape');
+  await popup.getByRole('menu').waitFor({ state: 'hidden' });
+  await popupArtwork.click();
+  await popupArtwork.click({ button: 'right' });
+  await popup.getByRole('menuitem', { name: '作品情報を表示' }).waitFor();
+  await popup.keyboard.press('Escape');
   const popupWall = popup.locator('[data-partition-id="part"]');
   await popupWall.click({ button: 'right' });
   await popup.getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();

@@ -12,7 +12,7 @@ import {
   OBJECT_KINDS,
 } from '../src/sceneObjects.js';
 import { makeSceneObject } from '../src/SceneObjects3D.js';
-import { pickContextObject } from '../src/objectPicking.js';
+import { pickSceneObject } from '../src/objectPicking.js';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b}`);
 test('既存プロジェクトを読み込め、新しい配置は全プランとJSONに保存される', () => {
@@ -188,9 +188,11 @@ test('半透明の人物・形状を選択でき、壁の裏側にある配置�
   group.updateMatrixWorld(true);
   const ray = new THREE.Raycaster(new THREE.Vector3(0, 0.5, 3), new THREE.Vector3(0, 0, -1));
   const hits = ray.intersectObject(group, true);
-  assert.deepEqual(pickContextObject(hits, []), { type: 'scene-object', id: object.id });
+  const target = pickSceneObject(hits, []);
+  assert.equal(target.type, 'scene-object');
+  assert.equal(target.id, object.id);
   assert.equal(
-    pickContextObject(
+    pickSceneObject(
       [{ distance: 1, object: { userData: {}, material: { colorWrite: true } } }, ...hits],
       [],
     ),
