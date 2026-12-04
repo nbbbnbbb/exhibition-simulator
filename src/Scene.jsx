@@ -2456,14 +2456,30 @@ export const Scene = forwardRef(function Scene(
     const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
     const used = new Set();
     function textureFor(placement, art) {
-      const texture = e.artworkTextures.get(placementImage(placement, art));
+      const texture = e.artworkTextures.get(
+        placementImage(placement, art),
+        art,
+        placement?.imageMargins ?? art.imageMargins,
+      );
       if (texture) used.add(texture);
       return texture;
+    }
+    function sizeImageFace(image, art, texture) {
+      const { width, height } = image.geometry.parameters;
+      const fullFace = texture?.userData.hasImageMargins;
+      image.scale.set(
+        fullFace ? m(art.width) / width : 1,
+        fullFace ? m(art.height) / height : 1,
+        1,
+      );
+      image.position.z = m(art.depth / 2) + (fullFace ? 0.0001 : 0);
     }
     for (const placement of layout.placements) {
       const surface = e.artworkSurfaces.get(placement.id);
       if (!surface) continue;
-      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      const art = artworkById.get(placement.artworkId);
+      const texture = textureFor(placement, art);
+      sizeImageFace(surface.image, art, texture);
       const color = texture ? '#ffffff' : '#eee9de';
       setArtworkTexture(surface.material, texture);
       surface.material.color.set(color);
@@ -2475,7 +2491,9 @@ export const Scene = forwardRef(function Scene(
     for (const placement of compare?.placements || []) {
       const image = e.comparisonArtworkImages.get(placement.id);
       if (!image) continue;
-      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      const art = artworkById.get(placement.artworkId);
+      const texture = textureFor(placement, art);
+      sizeImageFace(image, art, texture);
       setArtworkTexture(image.material, texture);
       image.visible = !!texture;
     }

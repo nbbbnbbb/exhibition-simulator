@@ -63,6 +63,7 @@ async function seeColor(color, centerOnly = false) {
         const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
         if (
           (color === 'magenta' && r > g + 30 && b > g + 30) ||
+          (color === 'red' && r > g + 45 && r > b + 45) ||
           (color === 'green' && g > r + 30 && g > b + 30) ||
           (color === 'cyan' && g > r + 30 && b > r + 30)
         )
@@ -231,6 +232,33 @@ try {
     .last()
     .click({ force: true });
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  await seeColor('cyan', true);
+
+  await page.getByRole('button', { name: 'この配置の画像を割り当て', exact: true }).click();
+  await page.getByRole('button', { name: /の画像をトリミング$/ }).click();
+  const top = Math.round(newWork.height / 5);
+  const left = Math.round(newWork.width / 4);
+  await page.getByRole('spinbutton', { name: '上（mm）', exact: true }).fill(String(top));
+  await page.getByRole('spinbutton', { name: '左（mm）', exact: true }).fill(String(left));
+  await page.getByLabel('余白の色', { exact: true }).fill('#ff0000');
+  await page.getByRole('button', { name: 'この画像を適用', exact: true }).click();
+  await page.getByRole('button', { name: '画像の割り当てを保存', exact: true }).click();
+  const marginSaved = await waitProject(page, (saved) =>
+    saved.layouts[0].placements.some((placement) => placement.imageMargins?.left === left),
+  );
+  const framedPlacement = marginSaved.layouts[0].placements.find(
+    (placement) => placement.artworkId === newWork.id,
+  );
+  assert.deepEqual(framedPlacement.imageMargins, {
+    top,
+    right: 0,
+    bottom: 0,
+    left,
+    color: '#ff0000',
+    synced: false,
+  });
+  assert.equal(framedPlacement.image, undefined);
+  await seeColor('red');
   await seeColor('cyan', true);
 
   const walkProject = createProject();

@@ -305,6 +305,45 @@ try {
     [0.8, 0.85],
     [0.15, 0.8],
   ]);
+  await page.getByRole('spinbutton', { name: '幅', exact: true }).fill('600');
+  await page.getByRole('spinbutton', { name: '高さ', exact: true }).fill('400');
+  const margin = (edge) => page.getByRole('spinbutton', { name: `${edge}（mm）`, exact: true });
+  const sync = page.getByRole('checkbox', { name: '上下左右を同期' });
+  const marginColor = page.getByLabel('余白の色', { exact: true });
+  await margin('上').fill('30');
+  await margin('右').fill('50');
+  await sync.check();
+  assert.deepEqual(
+    await Promise.all(['上', '右', '下', '左'].map((edge) => margin(edge).inputValue())),
+    ['30', '30', '30', '30'],
+  );
+  await margin('左').fill('25');
+  assert.deepEqual(
+    await Promise.all(['上', '右', '下', '左'].map((edge) => margin(edge).inputValue())),
+    ['25', '25', '25', '25'],
+  );
+  await sync.uncheck();
+  await margin('右').fill('600');
+  assert.equal(
+    await page.getByRole('button', { name: '変更を保存', exact: true }).isDisabled(),
+    true,
+  );
+  await margin('右').fill('50');
+  await marginColor.fill('#8a6543');
+  const preview = await page.locator('.intake-crop-face').evaluate((face) => {
+    const outer = face.getBoundingClientRect();
+    const inner = face.querySelector('canvas').getBoundingClientRect();
+    return {
+      color: getComputedStyle(face).backgroundColor,
+      edges: [
+        ((inner.top - outer.top) / outer.height) * 400,
+        ((outer.right - inner.right) / outer.width) * 600,
+        ((outer.bottom - inner.bottom) / outer.height) * 400,
+        ((inner.left - outer.left) / outer.width) * 600,
+      ].map(Math.round),
+    };
+  });
+  assert.deepEqual(preview, { color: 'rgb(138, 101, 67)', edges: [25, 50, 25, 25] });
   await page.getByRole('img', { name: '作品画像プレビュー', exact: true }).waitFor();
   await page.getByRole('button', { name: '変更を保存', exact: true }).click();
   await waitSaved((p) => cropArt(p)?.image !== secondCrop);
@@ -313,13 +352,27 @@ try {
   assert.ok(correctedSample.size[0] >= 51 && correctedSample.size[0] <= 53);
   assert.ok(correctedSample.size[1] >= 25 && correctedSample.size[1] <= 28);
   assert.ok(correctedSample.rgb[2] > 220);
+  assert.deepEqual(cropArt(await stored()).imageMargins, {
+    top: 25,
+    right: 50,
+    bottom: 25,
+    left: 25,
+    color: '#8a6543',
+    synced: false,
+  });
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('button', { name: `${cropTitle}を編集`, exact: true }).click();
   assert.equal(
     await page.getByAltText('作品画像プレビュー', { exact: true }).getAttribute('src'),
     corrected,
   );
-  await close();
+  await page.getByRole('button', { name: '画像をトリミング', exact: true }).click();
+  assert.equal(await margin('右').inputValue(), '50');
+  assert.equal(await marginColor.inputValue(), '#8a6543');
+  await marginColor.fill('#ffffff');
+  await page.getByRole('button', { name: '変更を保存', exact: true }).click();
+  await waitSaved((p) => cropArt(p)?.imageMargins.color === '#ffffff');
+  assert.equal(cropArt(await stored()).image, corrected);
   await openList();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -346,6 +399,7 @@ try {
       'deletion persists',
       'project export',
       'rectangle crop, four-point correction of a saved image, cancel and persist after reload',
+      'physical margin preview, synchronized inputs, color and margin-only edits',
       'mobile overflow',
     ],
     browserErrors: errors,

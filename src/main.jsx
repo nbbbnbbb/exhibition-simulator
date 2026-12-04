@@ -8,6 +8,7 @@ import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
 import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
 import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
+import { imageMarginsProblem } from './imageMargins.js';
 import { cropReady } from './imagePerspective.js';
 import CloudProjects from './CloudProjects.jsx';
 import { cloudURL, parseCloudURL, readCloudProject } from './cloudStorage.js';
@@ -2793,8 +2794,11 @@ function App() {
                 throw new Error('画像を割り当てる配置が見つかりません');
               for (const p of l.placements) {
                 if (!Object.hasOwn(images, p.id)) continue;
-                if (images[p.id] === undefined) delete p.image;
-                else p.image = images[p.id];
+                const { image, imageMargins } = images[p.id];
+                if (image === undefined) delete p.image;
+                else p.image = image;
+                if (imageMargins === undefined) delete p.imageMargins;
+                else p.imageMargins = imageMargins;
               }
             });
             setModal(null);
@@ -3205,17 +3209,20 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
     [error, setError] = useState('');
   const [imageEdit, setImageEdit] = useState(null);
   const [crop, setCrop] = useState(FULL_IMAGE);
+  const [margins, setMargins] = useState(draft.imageMargins);
   const [imageReady, setImageReady] = useState(false);
   const [imageError, setImageError] = useState('');
   const input = useRef();
   const saving = useRef(false);
   const edit = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
   const objectURL = imageEdit?.file ? imageEdit.src : '';
+  const marginProblem = imageMarginsProblem(imageEdit ? margins : draft.imageMargins, draft);
   useEffect(() => {
     if (objectURL) return () => URL.revokeObjectURL(objectURL);
   }, [objectURL]);
 
   function editImage(source) {
+    if (!imageEdit || !source) setMargins(draft.imageMargins);
     setImageEdit(source);
     setCrop(FULL_IMAGE);
     setImageReady(false);
@@ -3233,13 +3240,14 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
   }
 
   async function saveArtwork() {
-    if (saving.current || (imageEdit && (!imageReady || !cropReady(crop)))) return;
+    if (saving.current || marginProblem || (imageEdit && (!imageReady || !cropReady(crop)))) return;
     const title = draft.title.trim();
     if (!title) {
       setError('作品名を入力してください');
       return;
     }
     const prepared = { ...draft, title };
+    if (imageEdit && margins !== undefined) prepared.imageMargins = margins;
     const wholeImage = Object.keys(FULL_IMAGE).every((edge) => crop[edge] === FULL_IMAGE[edge]);
     if (!imageEdit || (!imageEdit.file && wholeImage)) {
       onSave(prepared);
@@ -3276,6 +3284,9 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
               src={imageEdit.src}
               crop={crop}
               onChange={setCrop}
+              dimensions={draft}
+              margins={margins}
+              onMarginsChange={setMargins}
               previewLabel="保存プレビュー"
               previewAlt="作品画像プレビュー"
               onImageLoad={() => {
@@ -3476,6 +3487,11 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
             {error}
           </p>
         )}
+        {!imageEdit && marginProblem && (
+          <p className="form-error" role="alert">
+            {marginProblem}
+          </p>
+        )}
       </fieldset>
       <div className="modal-footer">
         {art ? (
@@ -3491,7 +3507,11 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
         )}
         <Button
           className="primary"
-          disabled={busy || Boolean(imageEdit && (!imageReady || !cropReady(crop)))}
+          disabled={
+            busy ||
+            Boolean(marginProblem) ||
+            Boolean(imageEdit && (!imageReady || !cropReady(crop)))
+          }
           onClick={saveArtwork}
         >
           {' '}

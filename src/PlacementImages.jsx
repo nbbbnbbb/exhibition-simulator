@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
 import { cropReady } from './imagePerspective.js';
+import { imageMarginsProblem } from './imageMargins.js';
 import { placementImage } from './artworkPlacement.js';
 import { format } from './domain.js';
 import { cropSavedImage, readImage } from './storage.js';
@@ -11,23 +12,26 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
   const [errors, setErrors] = useState({});
   const [editing, setEditing] = useState(null);
   const [crop, setCrop] = useState(FULL_IMAGE);
+  const [margins, setMargins] = useState(undefined);
   const [ready, setReady] = useState(false);
   const [cropError, setCropError] = useState('');
   const files = useRef(new Map());
-  const setImage = (id, image) => setImages((current) => ({ ...current, [id]: image }));
+  const setImage = (id, imageSettings) =>
+    setImages((current) => ({ ...current, [id]: imageSettings }));
   const objectURL = editing?.file ? editing.src : null;
+  const marginProblem = editing ? imageMarginsProblem(margins, editing.art) : '';
   useEffect(() => {
     if (objectURL) return () => URL.revokeObjectURL(objectURL);
   }, [objectURL]);
 
-  async function assign(id, file) {
+  async function assign(id, file, imageMargins) {
     if (!file) return;
     setPending((count) => count + 1);
     setErrors((current) => ({ ...current, [id]: '' }));
     try {
       const image = await readImage(file);
       files.current.set(id, file);
-      setImage(id, image);
+      setImage(id, { image, imageMargins });
     } catch (error) {
       setErrors((current) => ({ ...current, [id]: error.message }));
     } finally {
@@ -35,24 +39,31 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
     }
   }
 
-  function editImage(id, image, label) {
+  function editImage(id, image, label, art, custom) {
     const file = files.current.get(id);
     setCrop(FULL_IMAGE);
+    setMargins(custom.imageMargins ?? art.imageMargins);
     setReady(false);
     setCropError('');
-    setEditing({ id, label, file, src: file ? URL.createObjectURL(file) : image });
+    setEditing({ id, label, art, custom, file, src: file ? URL.createObjectURL(file) : image });
   }
 
   async function applyCrop() {
-    if (pending || !ready || !cropReady(crop)) return;
+    if (pending || !ready || !cropReady(crop) || marginProblem) return;
     setPending((count) => count + 1);
     setCropError('');
     try {
-      const image = editing.file
-        ? await readImage(editing.file, { crop })
-        : await cropSavedImage(editing.src, crop);
-      files.current.delete(editing.id);
-      setImage(editing.id, image);
+      const wholeImage = Object.keys(FULL_IMAGE).every((edge) => crop[edge] === FULL_IMAGE[edge]);
+      const image = wholeImage
+        ? editing.custom.image
+        : editing.file
+          ? await readImage(editing.file, { crop })
+          : await cropSavedImage(editing.src, crop);
+      if (!wholeImage) files.current.delete(editing.id);
+      setImage(editing.id, {
+        image,
+        imageMargins: margins === editing.art.imageMargins ? editing.custom.imageMargins : margins,
+      });
       setEditing(null);
     } catch {
       setCropError('作品画像を処理できませんでした。範囲を調整してください');
@@ -77,6 +88,9 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
               src={editing.src}
               crop={crop}
               onChange={setCrop}
+              dimensions={editing.art}
+              margins={margins}
+              onMarginsChange={setMargins}
               onImageLoad={() => setReady(true)}
               onImageError={() => setCropError('作品画像を開けませんでした')}
               previewLabel="割り当てプレビュー"
@@ -94,7 +108,7 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
             </Button>
             <Button
               className="primary"
-              disabled={pending > 0 || !ready || !cropReady(crop)}
+              disabled={pending > 0 || !ready || !cropReady(crop) || Boolean(marginProblem)}
               onClick={applyCrop}
             >
               この画像を適用
@@ -106,8 +120,8 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
           <div className="placement-image-list">
             {items.map(({ placement, art, wall }, index) => {
               const id = placement.id;
-              const customImage = Object.hasOwn(images, id) ? images[id] : placement.image;
-              const image = placementImage({ image: customImage }, art);
+              const custom = images[id] ?? placement;
+              const image = placementImage(custom, art);
               const label = `${index + 1}点目 ${art.title}`;
               return (
                 <div className="placement-image-row" key={id}>
@@ -128,7 +142,7 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
                       aria-label={`${label}の画像`}
                       disabled={pending > 0}
                       onChange={(event) => {
-                        assign(id, event.target.files[0]);
+                        assign(id, event.target.files[0], custom.imageMargins);
                         event.target.value = '';
                       }}
                     />
@@ -137,18 +151,18 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
                         type="button"
                         disabled={pending > 0}
                         aria-label={`${label}の画像をトリミング`}
-                        onClick={() => editImage(id, image, label)}
+                        onClick={() => editImage(id, image, label, art, custom)}
                       >
                         画像をトリミング
                       </button>
                     )}
-                    {customImage && (
+                    {(custom.image || custom.imageMargins) && (
                       <button
                         type="button"
                         disabled={pending > 0}
                         onClick={() => {
                           files.current.delete(id);
-                          setImage(id, undefined);
+                          setImage(id, {});
                         }}
                       >
                         ライブラリの画像に戻す

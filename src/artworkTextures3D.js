@@ -1,4 +1,31 @@
 import * as THREE from 'three';
+import { imageContentRect } from './imageMargins.js';
+
+function framedImage(image, { width, height }, rect, color, maxSize) {
+  const longest = Math.max(width, height);
+  const scale = Math.min(
+    maxSize / longest,
+    Math.max(
+      512 / longest,
+      image.naturalWidth / (width * rect.width),
+      image.naturalHeight / (height * rect.height),
+    ),
+  );
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext('2d');
+  context.fillStyle = color;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(
+    image,
+    rect.x * canvas.width,
+    rect.y * canvas.height,
+    rect.width * canvas.width,
+    rect.height * canvas.height,
+  );
+  return canvas;
+}
 
 export function createArtworkTextures(renderer, invalidate) {
   const loader = new THREE.ImageLoader();
@@ -8,13 +35,18 @@ export function createArtworkTextures(renderer, invalidate) {
   const maxSize = Math.min(2048, renderer.capabilities.maxTextureSize);
 
   return {
-    get(source) {
+    get(source, dimensions, margins) {
       if (!source) return null;
-      if (textures.has(source)) return textures.get(source);
+      const rect = imageContentRect(margins, dimensions);
+      const key = rect
+        ? `${dimensions.width},${dimensions.height},${rect.x},${rect.y},${rect.width},${rect.height},${margins.color}:${source}`
+        : source;
+      if (textures.has(key)) return textures.get(key);
       const texture = new THREE.Texture();
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = anisotropy;
-      textures.set(source, texture);
+      texture.userData.hasImageMargins = Boolean(rect);
+      textures.set(key, texture);
 
       pending.set(
         texture,
@@ -24,11 +56,15 @@ export function createArtworkTextures(renderer, invalidate) {
             texture.needsUpdate = true;
             pending.delete(texture);
             resolve();
-            if (textures.get(source) === texture) invalidate();
+            if (textures.get(key) === texture) invalidate();
           }
           loader.load(
             source,
             (image) => {
+              if (rect) {
+                finish(framedImage(image, dimensions, rect, margins.color, maxSize));
+                return;
+              }
               const scale = maxSize / Math.max(image.naturalWidth, image.naturalHeight);
               if (scale >= 1) {
                 finish(image);
