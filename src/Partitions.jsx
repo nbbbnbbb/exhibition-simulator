@@ -17,10 +17,8 @@ function Field({ label, value, onChange, min = 0, max = 150000, testId }) {
           onChange={(e) => set(e.target.value)}
           onBlur={() => {
             const n = Math.round(Number(v));
-            if (v === '' || !Number.isFinite(n) || n < min || n > max) {
-              set(value);
-              return;
-            }
+            set(value);
+            if (v === '' || !Number.isFinite(n) || n < min || n > max) return;
             if (n !== value) onChange(n);
           }}
           onKeyDown={(e) => {
