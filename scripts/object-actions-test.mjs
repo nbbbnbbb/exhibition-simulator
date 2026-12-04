@@ -386,6 +386,9 @@ try {
   sidebarLayout.partitions.push(second);
   sidebarLayout.placements.push({ ...sidebarLayout.placements[0], id: 'p-2', s: 8000 });
   sidebarLayout.sceneObjects.push(newSceneObject('table', b, { name: '検証用の台' }, 'table'));
+  sidebarLayout.sceneObjects.push(
+    newSceneObject('silhouette', b, { name: '検証用の人物', x: 8000 }, 'person'),
+  );
   const corners = [
     [2000, 1800, 10000],
     [5000, 1800, 10000],
@@ -426,6 +429,30 @@ try {
   check('3D: additive wall selection updates without rebuilding scene geometry');
 
   await page.getByRole('button', { name: '平面', exact: true }).click();
+  await page.getByRole('button', { name: /^作品 \d/ }).click();
+  await original().click();
+  assert.match(await page.locator('.selected-summary').innerText(), new RegExp(title));
+  assert.equal(await geometryBuilds(), before);
+
+  await page.getByRole('button', { name: /^形状・人 \d/ }).click();
+  for (const name of ['検証用の人物', '検証用の台']) {
+    await page.locator('.scene-object-list button').filter({ hasText: name }).click();
+    assert.equal(await page.getByRole('textbox', { name: '形状・人物の名前' }).inputValue(), name);
+    assert.equal(await geometryBuilds(), before);
+  }
+
+  await page.getByRole('button', { name: /^鉄骨 \d/ }).click();
+  for (const card of await page.locator('.steel-frame-card').all()) {
+    await card.click();
+    assert.match(await card.getAttribute('class'), /selected/);
+    assert.equal(await geometryBuilds(), before);
+  }
+  await page.locator('.steel-line-face-row button').first().click();
+  assert.equal(await page.locator('.steel-line-face-row.selected').count(), 1);
+  assert.equal(await geometryBuilds(), before);
+  check('artwork, people, shapes, steel and membranes select without rebuilding the 3D scene');
+
+  await page.getByRole('button', { name: /^可動壁 \d/ }).click();
   await pointOnPlan(page, g.x, g.z, true);
   await page.keyboard.down('Shift');
   await pointOnPlan(page, g2.x, g2.z, true);
@@ -484,7 +511,8 @@ try {
     .filter({ hasText: '検証用の台' })
     .click({ button: 'right' });
   await menu().getByRole('menuitem', { name: '形状・人物の配置を削除' }).click();
-  await waitProject(page, (p) => layout(p).sceneObjects.length === 0);
+  const withPerson = await waitProject(page, (p) => layout(p).sceneObjects.length === 1);
+  assert.equal(layout(withPerson).sceneObjects[0].id, 'person');
   await page.getByRole('button', { name: /^鉄骨 \d/ }).click();
   await page.locator('.steel-line-face-row button').first().click({ button: 'right' });
   await menu().getByRole('menuitem', { name: 'この面の膜を削除' }).click();

@@ -57,3 +57,11 @@ export function makeSteelLineFace(face, membrane, selected = false, ghost = fals
   }
   return group;
 }
+
+export function highlightSteelLineFace(group, selected) {
+  for (const child of group.children) {
+    if (!child.isLineLoop) continue;
+    child.material.color.set(selected ? '#b68246' : '#719487');
+    child.material.opacity = selected ? 1 : 0.35;
+  }
+}
