@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { createProject } from '../src/domain.js';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { createProject, positionOnWall, walls } from '../src/domain.js';
 import { pointOnPlan, waitProject } from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
@@ -64,7 +65,7 @@ async function seeColor(color, centerOnly = false) {
       return matches > 45;
     },
     { color, centerOnly },
-    { polling: 200 },
+    { polling: 200, timeout: 8000 },
   );
 }
 
@@ -139,12 +140,35 @@ try {
   const canvas = await page.getByTestId('three-canvas').boundingBox();
   const x = canvas.x + canvas.width / 2;
   const y = canvas.y + canvas.height / 2;
+  const backgroundY = canvas.y + canvas.height * 0.84;
+  const frontView = await page
+    .getByTestId('three-canvas')
+    .evaluate((element) => element.toDataURL());
+  await page.mouse.move(x, backgroundY);
+  await page.mouse.down();
+  await page.mouse.move(x + canvas.height / 10, backgroundY, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(
+    (image) => document.querySelector('[data-testid="three-canvas"]').toDataURL() !== image,
+    frontView,
+  );
+  await seeColor('green', true);
+  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  await seeColor('green', true);
+
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x, y - 20, { steps: 4 });
   await page.waitForFunction(() => {
     const scene = document.querySelector('.scene-host');
     return scene.dataset.movingCount === '1' && scene.dataset.previewCount === '1';
+  });
+  await seeColor('green', true);
+  // Keep the original textured face visible until there is a wall for the preview.
+  await page.mouse.move(canvas.x - 10, y, { steps: 6 });
+  await page.waitForFunction(() => {
+    const scene = document.querySelector('.scene-host');
+    return scene.dataset.movingCount === '1' && scene.dataset.previewCount === '0';
   });
   await seeColor('green', true);
   await page.mouse.up();
@@ -161,9 +185,56 @@ try {
   await seeColor('cyan');
   assert.equal(await page.evaluate(() => window.artworkUploads[71]), 1);
 
+  await page.keyboard.press('Escape');
+  const walkProject = createProject();
+  const walkArt = walkProject.artworks[0];
+  Object.assign(walkArt, { image: magenta, width: 3600, height: 2500 });
+  const { building, displaySettings } = walkProject;
+  const wall = walls(building).find(({ id }) => id === 'east');
+  const spawnZ = building.length - 8000;
+  const pose = {
+    id: 'walk-art',
+    artworkId: walkArt.id,
+    wallId: wall.id,
+    s: spawnZ - 10000 - wall.start.z,
+    bottom: displaySettings.eyeHeight - walkArt.height / 2,
+  };
+  walkProject.layouts[0].placements = [pose];
+  await page.locator('.header-actions input[type=file]').setInputFiles({
+    name: 'walk-artwork.ma.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(walkProject)),
+  });
+  await waitProject(page, (saved) => saved.layouts[0].placements[0]?.id === pose.id);
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.getByRole('button', { name: '歩く', exact: true }).click();
+  await seeColor('magenta');
+  const walkCanvas = await page.getByTestId('three-canvas').boundingBox();
+  const camera = new PerspectiveCamera(50, walkCanvas.width / walkCanvas.height, 0.03, 250);
+  camera.position.set(building.mainWidth / 2000, displaySettings.eyeHeight / 1000, spawnZ / 1000);
+  camera.updateMatrixWorld();
+  const position = positionOnWall(wall, pose.s, pose.bottom, walkArt);
+  const point = new Vector3(position.x / 1000, position.y / 1000, position.z / 1000).project(
+    camera,
+  );
+  const hitX = walkCanvas.x + ((point.x + 1) * walkCanvas.width) / 2;
+  const hitY = walkCanvas.y + ((1 - point.y) * walkCanvas.height) / 2;
+  await page.mouse.click(hitX, hitY);
+  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).waitFor();
+  await page.mouse.move(hitX, hitY);
+  await page.mouse.down();
+  const turn = Math.atan2(
+    position.x / 1000 - camera.position.x,
+    camera.position.z - position.z / 1000,
+  );
+  await page.mouse.move(hitX + turn / 0.003, hitY, { steps: 5 });
+  assert.equal(await page.locator('.scene-host').getAttribute('data-moving-count'), '0');
+  await seeColor('magenta', true);
+  await page.mouse.up();
+
   assert.deepEqual(errors, []);
   console.log(
-    'Artwork pixels, comparison, drag, live replacement, GPU uploads and exports verified.',
+    'Artwork pixels, orbit, walk, placement, comparison, GPU uploads and exports verified.',
   );
 } finally {
   await browser.close();

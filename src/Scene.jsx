@@ -582,7 +582,7 @@ export const Scene = forwardRef(function Scene(
     const pointer = new THREE.Vector2();
     const keys = new Set();
     let drag = null;
-    let lookPointer = null;
+    let look = null;
     let planeHandlePointer = null;
     let yaw = 0,
       pitch = 0;
@@ -817,13 +817,13 @@ export const Scene = forwardRef(function Scene(
         ev.clientX <= bounds.right &&
         ev.clientY >= bounds.top &&
         ev.clientY <= bounds.bottom;
-      const target =
-        inside &&
-        pickWall(
-          c.project,
-          { x: ray.ray.origin.x * 1000, y: ray.ray.origin.y * 1000, z: ray.ray.origin.z * 1000 },
-          ray.ray.direction,
-        );
+      const target = inside
+        ? pickWall(
+            c.project,
+            { x: ray.ray.origin.x * 1000, y: ray.ray.origin.y * 1000, z: ray.ray.origin.z * 1000 },
+            ray.ray.direction,
+          )
+        : null;
       const art = moving ? drag.a : c.project.artworks.find((a) => a.id === c.placingArtworkId);
       const snap = ev.altKey ? 1 : 10;
       const result =
@@ -1001,14 +1001,7 @@ export const Scene = forwardRef(function Scene(
         ev.preventDefault();
         return;
       }
-      if (
-        ev.button !== 0 ||
-        !ev.isPrimary ||
-        drag ||
-        lookPointer !== null ||
-        planeHandlePointer !== null
-      )
-        return;
+      if (ev.button !== 0 || !ev.isPrimary || drag || look || planeHandlePointer !== null) return;
       const c = current.current;
       if (c.placingPartition) {
         ev.stopImmediatePropagation();
@@ -1059,6 +1052,12 @@ export const Scene = forwardRef(function Scene(
         const preview = pointerPreview(ev);
         if (preview?.valid) c.onPlace?.(preview.anchor || preview.placement);
         else if (preview?.message) c.onNotice(preview.message);
+        return;
+      }
+      if (c.mode === 'walk') {
+        look = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, started: false };
+        renderer.domElement.setPointerCapture(ev.pointerId);
+        renderer.domElement.focus();
         return;
       }
       const target = pickObject(ev, true);
@@ -1138,10 +1137,6 @@ export const Scene = forwardRef(function Scene(
           grabY: grab.y * 1000 - p.bottom - a.height / 2,
           started: false,
         });
-      } else if (c.mode === 'walk') {
-        lookPointer = ev.pointerId;
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        renderer.domElement.focus();
       } else if (target?.type === 'partition') {
         const p = layout.partitions.find((partition) => partition.id === target.id);
         if (!p) return;
@@ -1169,7 +1164,7 @@ export const Scene = forwardRef(function Scene(
       }
     }
     function move(ev) {
-      const activePointer = drag?.pointerId ?? lookPointer ?? planeHandlePointer;
+      const activePointer = drag?.pointerId ?? look?.pointerId ?? planeHandlePointer;
       if (activePointer !== null) {
         if (ev.pointerId !== activePointer) return;
         if (!(ev.buttons & 1)) {
@@ -1205,9 +1200,15 @@ export const Scene = forwardRef(function Scene(
         pointerPreview(ev);
         return;
       }
-      if (lookPointer !== null) {
-        yaw -= ev.movementX * 0.003;
-        pitch = THREE.MathUtils.clamp(pitch - ev.movementY * 0.003, -1.25, 1.25);
+      if (look) {
+        const dx = ev.clientX - look.x;
+        const dy = ev.clientY - look.y;
+        if (!look.started && Math.hypot(dx, dy) < 3) return;
+        look.started = true;
+        look.x = ev.clientX;
+        look.y = ev.clientY;
+        yaw -= dx * 0.003;
+        pitch = THREE.MathUtils.clamp(pitch - dy * 0.003, -1.25, 1.25);
         invalidate();
         return;
       }
@@ -1323,14 +1324,20 @@ export const Scene = forwardRef(function Scene(
         if (ev.type !== 'pointerup') e.cancelObjectDrag();
         planeHandlePointer = null;
       }
-      const pointerId = drag?.pointerId ?? lookPointer;
-      if (pointerId === null || (ev && ev.pointerId !== pointerId)) return;
-      lookPointer = null;
+      const pointerId = drag?.pointerId ?? look?.pointerId;
+      if (pointerId === undefined || (ev && ev.pointerId !== pointerId)) return;
+      const click = look && !look.started && ev?.type === 'pointerup';
+      look = null;
       const d = drag;
       if (d?.type === 'artwork' && d.started && ev?.type === 'pointerup') pointerPreview(ev);
       drag = null;
       if (renderer.domElement.hasPointerCapture(pointerId))
         renderer.domElement.releasePointerCapture(pointerId);
+      if (click) {
+        const target = pickObject(ev, true);
+        if (target?.type === 'artwork')
+          current.current.onSelect(target.id, ev.shiftKey || ev.ctrlKey || ev.metaKey);
+      }
       if (d) {
         artworkOverlayPreview.invalidate();
         invalidate();
@@ -2204,18 +2211,11 @@ export const Scene = forwardRef(function Scene(
     const e = engine.current;
     if (!e) return;
     const selection = new Set(selected);
-    const moving = new Set(movingPlacementIds);
-    const affected = new Set([...e.outlinedArtwork, ...e.hiddenArtwork, ...selection, ...moving]);
-    let visibilityChanged = false;
+    const affected = new Set([...e.outlinedArtwork, ...selection]);
     for (const id of affected) {
       const surface = e.artworkSurfaces.get(id);
       if (!surface) continue;
       const { art, group, edge } = surface;
-      const visible = !moving.has(id);
-      if (group.visible !== visible) {
-        group.visible = visible;
-        visibilityChanged = true;
-      }
       if (edge && !selection.has(id)) {
         edge.removeFromParent();
         edge.geometry.dispose();
@@ -2238,12 +2238,7 @@ export const Scene = forwardRef(function Scene(
       }
     }
     e.outlinedArtwork = selection;
-    e.hiddenArtwork = moving;
-    if (visibilityChanged) {
-      e.renderer.shadowMap.needsUpdate = true;
-      e.artworkOverlayPreview.invalidate();
-    }
-  }, [geometryKey, selected, movingPlacementIds]);
+  }, [geometryKey, selected]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2516,6 +2511,7 @@ export const Scene = forwardRef(function Scene(
     host.current.dataset.previewBottom = String(p?.bottom ?? '');
     const l = project.layouts.find((l) => l.id === project.activeLayoutId),
       ws = walls(project.building, l.partitions, project.rails);
+    const hidden = new Set();
     for (const group of e.previewGroup.children) {
       const q = previews.find((p) => p.id === group.userData.placementId);
       const art = project.artworks.find((a) => a.id === q?.artworkId);
@@ -2525,16 +2521,38 @@ export const Scene = forwardRef(function Scene(
       const pos = positionOnWall(wall, q.s, q.bottom, art);
       group.position.set(m(pos.x), m(pos.y), m(pos.z));
       group.rotation.y = pos.rotation;
-      group.children.forEach((child, i) =>
-        child.material.color.set(
-          placementPreview.valid ? (i === 1 ? '#ffffff' : '#468950') : '#d14935',
-        ),
-      );
+      const [frame, , edge] = group.children;
+      const color = placementPreview.valid ? '#468950' : '#d14935';
+      frame.material.color.set(color);
+      edge.material.color.set(color);
+      if (movingPlacementId) hidden.add(q.id);
+    }
+    let visibilityChanged = false;
+    for (const id of new Set([...e.hiddenArtwork, ...hidden])) {
+      const group = e.artworkSurfaces.get(id)?.group;
+      const visible = !hidden.has(id);
+      if (group && group.visible !== visible) {
+        group.visible = visible;
+        visibilityChanged = true;
+      }
+    }
+    e.hiddenArtwork = hidden;
+    if (visibilityChanged) {
+      e.renderer.shadowMap.needsUpdate = true;
+      e.artworkOverlayPreview.invalidate();
     }
     host.current.dataset.previewCount = String(
       e.previewGroup.children.filter((g) => g.visible).length,
     );
-  }, [placementPreview, placingArtworkId, movingPlacementId, movingPlacementIds, project]);
+  }, [
+    placementPreview,
+    placingArtworkId,
+    placingArtworkBatch,
+    movingPlacementId,
+    movingPlacementIds,
+    project,
+    geometryKey,
+  ]);
   useEffect(() => {
     engine.current?.invalidate();
   }, [
