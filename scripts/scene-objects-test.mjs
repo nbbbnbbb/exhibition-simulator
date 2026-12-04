@@ -340,6 +340,86 @@ try {
   console.log(
     'PASS: independent plan copies, save/reload, JSON round trip, GLB with all objects; no browser errors',
   );
+
+  const box = objects(p).find((o) => o.kind === 'box');
+  await page.locator('.scene-object-list button').filter({ hasText: 'ボックス' }).click();
+  await field(inspector(), '幅', 3800);
+  await field(inspector(), '奥行', 1400);
+  await field(inspector(), '高さ', 550);
+  await field(inspector(), '床からの高さ', 100);
+  await library().getByRole('button', { name: '形状', exact: true }).click();
+  await library().getByRole('combobox', { name: '追加する形状' }).selectOption('folding-screen');
+  const support = (scope) => scope.getByRole('combobox', { name: '屏風の置き場所' });
+  let mounted;
+  for (const panels of [2, 4, 6]) {
+    await library().getByRole('combobox', { name: '屏風の種類' }).selectOption(String(panels));
+    await field(library(), '一扇の幅', 650);
+    await field(library(), '一扇の高さ', 1250);
+    if (panels === 6) await support(library()).selectOption(box.id);
+    await library().getByRole('button', { name: '＋ 形状を追加', exact: true }).click();
+    count++;
+    p = await waitProject(page, (q) => objects(q).length === count);
+    mounted = objects(p).at(-1);
+    assert.equal(mounted.panelCount, panels);
+    assert.equal(mounted.width, 650);
+    assert.equal(mounted.height, 1250);
+    assert.equal(mounted.y, panels === 6 ? 650 : 0);
+    assert.equal(mounted.supportId, panels === 6 ? box.id : null);
+  }
+  await field(inspector(), '位置 X', box.x + 100);
+  await field(inspector(), '一扇の幅', 900);
+  await page
+    .getByText(/屏風がボックスの上面からはみ出します/)
+    .first()
+    .waitFor();
+  await page.locator('.scene-object-list button').filter({ hasText: 'ボックス' }).click();
+  await field(inspector(), '回転', 90);
+  await field(inspector(), '高さ', 600);
+  p = await waitProject(
+    page,
+    (q) => objects(q).at(-1).rotation === 90 && objects(q).at(-1).y === 700,
+  );
+  assert.equal(objects(p).at(-1).width, 650);
+  assert.equal(objects(p).at(-1).z, box.z - 100);
+
+  await page.getByRole('button', { name: '平面', exact: true }).click();
+  const screenPlan = page.locator(`.plan-panel [data-scene-object-id="${mounted.id}"]`);
+  assert.equal(await screenPlan.locator('polygon[fill-opacity]').count(), 6);
+  const boxStart = await planPoint(box.x + 500, box.z);
+  const boxEnd = await planPoint(box.x + 800, box.z + 200);
+  await page.mouse.move(boxStart.x, boxStart.y);
+  await page.mouse.down();
+  await page.mouse.move(boxEnd.x, boxEnd.y, { steps: 5 });
+  assert.match(await screenPlan.getAttribute('transform'), /translate\(300,200\)/);
+  await page.mouse.up();
+  p = await waitProject(page, (q) => objects(q).at(-1).x === box.x + 300);
+  assert.equal(objects(p).at(-1).z, box.z + 100);
+
+  await inspector().getByRole('button', { name: '配置を削除', exact: true }).click();
+  await waitProject(page, (q) => objects(q).length === count - 1 && objects(q).at(-1).y === 0);
+  await page.getByRole('button', { name: '元に戻す', exact: true }).click();
+  await waitProject(
+    page,
+    (q) => objects(q).length === count && objects(q).at(-1).supportId === box.id,
+  );
+  await page.reload({ waitUntil: 'networkidle' });
+  p = await waitProject(page, (q) => objects(q).at(-1).supportId === box.id);
+  assert.equal(objects(p).at(-1).y, 700);
+  await page.getByRole('button', { name: /^形状・人/ }).click();
+  await page.locator('.scene-object-list button').filter({ hasText: '六曲屏風' }).click();
+  await support(inspector()).selectOption('');
+  await waitProject(page, (q) => objects(q).at(-1).y === 0 && objects(q).at(-1).supportId === null);
+  await support(inspector()).selectOption(box.id);
+  await waitProject(
+    page,
+    (q) => objects(q).at(-1).y === 700 && objects(q).at(-1).supportId === box.id,
+  );
+  await inspector().getByRole('button', { name: '3Dでこの配置を見る', exact: true }).click();
+  await page.screenshot({ path: `${output}/folding-screen.png`, fullPage: true });
+  assert.deepEqual(errors, []);
+  console.log(
+    'PASS: folding screen sizes, floor and box placement, plan drag, box tracking and reload',
+  );
 } catch (err) {
   console.error('Browser errors:', errors);
   await page.screenshot({ path: `${output}/failure.png`, fullPage: true });
