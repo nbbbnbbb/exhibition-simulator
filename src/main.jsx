@@ -49,7 +49,14 @@ import {
   mergeCatalog,
 } from './catalog.js';
 import { PartitionLibrary, PartitionInspector, RailEditor } from './Partitions.jsx';
-import { assertPartitionClear } from './partitionPlacement.js';
+import { assertPartitionClear, partitionArtworkProblem } from './partitionPlacement.js';
+import {
+  sameWallSurface,
+  wallCoordinate,
+  wallSpan,
+  wallSurfaceId,
+  wallSurfaceName,
+} from './wallSurfaces.js';
 import {
   createProject,
   validateProject,
@@ -76,6 +83,7 @@ import {
   movedPlacements,
   assertInventoryChange,
   placementImage,
+  unsupportedBridgedPlacements,
 } from './artworkPlacement.js';
 import './style.css';
 import './partitions.css';
@@ -525,9 +533,12 @@ function App() {
     () => walls(project.building, parts, project.rails),
     [project.building, parts, project.rails],
   );
+  const wallsById = useMemo(() => new Map(ws.map((wall) => [wall.id, wall])), [ws]);
   const p = layout.placements.find((p) => p.id === selected[0]),
     a = project.artworks.find((a) => a.id === p?.artworkId),
-    w = ws.find((w) => w.id === p?.wallId);
+    w = wallsById.get(p?.wallId);
+  const mountingSurface = wallsById.get(wallSurfaceId(w));
+  const mountingSpan = mountingSurface && wallSpan(mountingSurface);
   const artworkCards = useMemo(() => {
     if (libraryTab !== 'artworks') return [];
     const search = filter.toLowerCase();
@@ -558,7 +569,9 @@ function App() {
     });
   }, [libraryTab, filter, layout.placements, project.artworks]);
   const selectedWallIds = new Set(
-    layout.placements.filter((q) => selected.includes(q.id)).map((q) => q.wallId),
+    layout.placements
+      .filter((q) => selected.includes(q.id))
+      .map((q) => wallSurfaceId(wallsById.get(q.wallId))),
   );
   const issues = useMemo(() => layoutIssues(project), [project]);
   const labelSettings = project.artworkLabels;
@@ -1018,19 +1031,28 @@ function App() {
       if (!ids.length) return;
       const removed = new Set(ids);
       const faces = new Set(ids.flatMap((id) => [`partition:${id}:front`, `partition:${id}:back`]));
+      const deletion = (project, layout) => {
+        const partitions = layout.partitions.filter((p) => !removed.has(p.id));
+        const bridged = new Set(
+          unsupportedBridgedPlacements(project, layout, partitions).map((p) => p.id),
+        );
+        const placements = layout.placements.filter(
+          (p) => !faces.has(p.wallId) && !bridged.has(p.id),
+        );
+        return { partitions, placements };
+      };
       update((d) => {
         const l = d.layouts.find((l) => l.id === layout.id);
-        l.partitions = l.partitions.filter((p) => !removed.has(p.id));
-        l.placements = l.placements.filter((p) => !faces.has(p.wallId));
+        Object.assign(l, deletion(d, l));
       });
       setPartitionSelection((current) => current.filter((id) => !removed.has(id)));
-      const mounted = new Set(
-        layout.placements.filter((p) => faces.has(p.wallId)).map((p) => p.id),
-      );
-      if (mounted.size) setSelected((current) => current.filter((id) => !mounted.has(id)));
+      if (selected.length) {
+        const remaining = new Set(deletion(project, layout).placements.map((p) => p.id));
+        setSelected((current) => current.filter((id) => remaining.has(id)));
+      }
       tell(ids.length > 1 ? `可動壁 ${ids.length} 枚を削除しました` : '可動壁を削除しました');
     },
-    [update, layout, tell],
+    [update, project, layout, selected.length, tell],
   );
   const moveGroup = useCallback((id, changes, ids) => {
     update((d) => {
@@ -1157,7 +1179,9 @@ function App() {
   const arrangementIds =
     selected.length >= 2
       ? selected
-      : layout.placements.filter((q) => q.wallId === p?.wallId).map((q) => q.id);
+      : layout.placements
+          .filter((q) => sameWallSurface(wallsById.get(q.wallId), w))
+          .map((q) => q.id);
   function arrange(options, message) {
     try {
       const result = arrangeArtworks(
@@ -1219,7 +1243,10 @@ function App() {
         const next = fitPartition({ ...current, ...changes }, d.building, d.rails);
         if (['railId', 's', 'width', 'thickness'].some((key) => next[key] !== current[key]))
           assertPartitionClear(d, next, id);
-        l.partitions[i] = next;
+        const partitions = l.partitions.map((p, index) => (index === i ? next : p));
+        const problem = partitionArtworkProblem(d, l, partitions);
+        if (problem) throw new Error(problem);
+        l.partitions = partitions;
         if (next.width === current.width && next.height === current.height) return;
         l.placements = l.placements.map((p) =>
           p.wallId === `partition:${id}:front` || p.wallId === `partition:${id}:back`
@@ -1248,11 +1275,19 @@ function App() {
       l.partitions.push(copy);
       const copies = l.placements
         .filter((p) => p.wallId.startsWith(`partition:${part.id}:`))
-        .map((p) => ({
-          ...p,
-          id: uid(),
-          wallId: p.wallId.replace(`partition:${part.id}:`, `partition:${id}:`),
-        }));
+        .map((p) =>
+          fitPlacement(
+            {
+              ...p,
+              id: uid(),
+              wallId: p.wallId.replace(`partition:${part.id}:`, `partition:${id}:`),
+            },
+            d.artworks.find((a) => a.id === p.artworkId),
+            d.building,
+            l.partitions,
+            d.rails,
+          ),
+        );
       l.placements.push(...copies);
     };
     try {
@@ -1278,6 +1313,8 @@ function App() {
           if (before.x !== after.x || before.z !== after.z || before.rotation !== after.rotation)
             assertPartitionClear(next, part, part.id, fitted);
         }
+        const problem = partitionArtworkProblem(project, l, fitted, rails);
+        if (problem) throw new Error(problem);
         l.partitions = fitted;
         l.placements = l.placements.map((p) =>
           fitPlacement(
@@ -2353,20 +2390,23 @@ function App() {
                   壁面
                   <select
                     aria-label="配置する壁面"
-                    value={p.wallId}
+                    value={mountingSurface.id}
                     onChange={(e) => changeArtworkPosition({ wallId: e.target.value })}
                   >
                     {ws
-                      .filter((w) => w.hangable)
+                      .filter((w) => w.hangable && wallSurfaceId(w) === w.id)
                       .map((w) => (
                         <option key={w.id} value={w.id}>
-                          {w.name}
+                          {wallSurfaceName(w)}
                         </option>
                       ))}
                   </select>
                 </label>
                 <p className="field-note">
-                  {w.name} · 幅 {format(w.length)} × 高さ {format(w.height)} mm
+                  {wallSurfaceName(w)} · 幅 {format(mountingSpan.end - mountingSpan.start)} mm
+                  {w.surface?.heights.length > 1
+                    ? ' · 高さは壁ごとに異なります'
+                    : ` × 高さ ${format(w.height)} mm`}
                 </p>
                 {selectedWallIds.size > 1 && (
                   <p className="field-note">
@@ -2376,10 +2416,12 @@ function App() {
                 <NumberField
                   label="壁面起点から作品中心"
                   testId="position-s"
-                  value={p.s}
+                  value={wallCoordinate(p.s, w, mountingSurface) - mountingSpan.start}
                   min={0}
                   max={150000}
-                  onChange={(s) => changeArtworkPosition({ s })}
+                  onChange={(s) =>
+                    changeArtworkPosition({ wallId: mountingSurface.id, s: s + mountingSpan.start })
+                  }
                 />
                 <NumberField
                   label="床から作品下端"
@@ -2447,7 +2489,7 @@ function App() {
                 selectedCount={selected.length}
                 targetCount={arrangementIds.length}
                 sameWall={selectedWallIds.size === 1}
-                wallName={w.name}
+                wallName={wallSurfaceName(w)}
                 onArrange={arrange}
                 Button={Button}
                 NumberField={NumberField}

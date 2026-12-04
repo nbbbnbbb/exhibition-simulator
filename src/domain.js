@@ -8,6 +8,14 @@ import { DEFAULT_LABELS, validateLabels } from './artworkLabels.js';
 import { DEFAULT_DISPLAY_SETTINGS, validateDisplaySettings } from './displaySettings.js';
 import { DEFAULT_STEEL_LINE_SETTINGS, validateSteelLineSettings } from './steelLinePlacement.js';
 import {
+  connectedPartitionFaces,
+  fitWallArea,
+  artworkBounds,
+  fitsWall,
+  sameWallSurface,
+  wallCoordinate,
+} from './wallSurfaces.js';
+import {
   addSuppliedArtworks,
   placementProblem,
   validateArtworkMetadata,
@@ -178,7 +186,10 @@ export function walls(b, partitions = [], rails = []) {
         height: b.height,
       };
     });
-  return [...fixed, ...partitions.flatMap((p) => partitionFaces(p, rails))];
+  return [
+    ...fixed,
+    ...connectedPartitionFaces(partitions.flatMap((p) => partitionFaces(p, rails))),
+  ];
 }
 export { createRails } from './architecture.js';
 export function railGeometry(r) {
@@ -266,16 +277,9 @@ export function fitPlacement(p, art, b, partitions = [], rails = []) {
   if (problem) throw new Error(problem);
   const w = walls(b, partitions, rails).find((w) => w.id === p.wallId && w.hangable);
   if (!w) throw new Error('展示可能な壁面を選んでください');
-  if (art.width > w.length || art.height > w.height)
-    throw new Error('作品の実寸が壁面に収まりません');
-  const minS = Math.ceil(art.width / 2),
-    maxS = Math.floor(w.length - art.width / 2);
-  if (minS > maxS) throw new Error('1 mm単位の中心座標では壁面に収まりません');
-  return {
-    ...p,
-    s: clamp(mm(p.s), minS, maxS),
-    bottom: clamp(mm(p.bottom), 0, w.height - art.height),
-  };
+  const fitted = fitWallArea(w, artworkBounds(art), mm(p.s), mm(p.bottom));
+  if (!fitted) throw new Error('作品の実寸が壁面に収まりません');
+  return { ...p, ...fitted };
 }
 export function layoutIssues(
   project,
@@ -291,28 +295,25 @@ export function layoutIssues(
         message: `${art.title}：${count}点配置中 / 数量${limit ?? '未定'}。数量を確認するか配置を解除してください`,
       });
   }
-  const ws = walls(project.building, layout.partitions, project.rails);
+  const ws = new Map(
+    walls(project.building, layout.partitions, project.rails).map((w) => [w.id, w]),
+  );
   for (const p of layout.placements) {
     const a = project.artworks.find((a) => a.id === p.artworkId),
-      w = ws.find((w) => w.id === p.wallId);
+      w = ws.get(p.wallId);
     if (!a || !w) {
       issues.push({ id: p.id, message: '作品または壁面が見つかりません' });
       continue;
     }
-    if (
-      !w.hangable ||
-      p.s - a.width / 2 < 0 ||
-      p.s + a.width / 2 > w.length ||
-      p.bottom < 0 ||
-      p.bottom + a.height > w.height
-    )
+    if (!w.hangable || !fitsWall(w, p, a))
       issues.push({ id: p.id, message: `${a.title}：壁の範囲外` });
     for (const q of layout.placements) {
-      if (q.id <= p.id || q.wallId !== p.wallId) continue;
+      const otherWall = ws.get(q.wallId);
+      if (q.id <= p.id || !sameWallSurface(w, otherWall)) continue;
       const other = project.artworks.find((a) => a.id === q.artworkId);
       if (
         other &&
-        Math.abs(p.s - q.s) < (a.width + other.width) / 2 &&
+        Math.abs(p.s - wallCoordinate(q.s, otherWall, w)) < (a.width + other.width) / 2 &&
         p.bottom < q.bottom + other.height &&
         q.bottom < p.bottom + a.height
       )
@@ -609,11 +610,16 @@ export function validateProject(d) {
       const fitted = fitPartition(p, b, d.rails);
       if (fitted.s !== p.s) throw new Error('可動壁が配置ラインの範囲外です');
     }
+    const hangableWallIds = new Set(
+      walls(b, l.partitions, d.rails)
+        .filter((w) => w.hangable)
+        .map((w) => w.id),
+    );
     for (const p of l.placements)
       if (
         typeof p.id !== 'string' ||
         !d.artworks.some((a) => a.id === p.artworkId && !placementProblem(a)) ||
-        !walls(b, l.partitions, d.rails).some((w) => w.id === p.wallId && w.hangable) ||
+        !hangableWallIds.has(p.wallId) ||
         !Number.isInteger(p.s) ||
         !Number.isInteger(p.bottom) ||
         Math.abs(p.s) > 1000000 ||

@@ -254,6 +254,58 @@ try {
   await page.screenshot({ path: `${output}/invalid-preview.png`, fullPage: true });
   await page.keyboard.press('Escape');
   check('invalid height: red preview, click cannot save a wall');
+
+  const joined = structuredClone(saved);
+  joined.name = '可動壁をまたぐ配置の検証';
+  const placedWorks = (p) => p.layouts.find((l) => l.id === p.activeLayoutId).placements;
+  placedWorks(joined).splice(0);
+  const art = joined.artworks[0];
+  Object.assign(art, { title: '可動壁をまたぐ作品', width: 4200, height: 800, quantity: 3 });
+  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+    name: 'joined-walls.ma.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(joined)),
+  });
+  await waitProject(page, (p) => p.name === joined.name);
+  await page.getByRole('button', { name: '平面', exact: true }).click();
+  await page.getByRole('button', { name: /^作品 \d/ }).click();
+  const addArt = page.getByRole('button', { name: `${art.title}を配置`, exact: true });
+  await addArt.click();
+  await pointOnPlan(page, 4700, rail.z1 - 130, true);
+  const front = await waitProject(page, (p) => placedWorks(p).length === 1);
+  assert.equal(placedWorks(front)[0].wallId, `partition:${parts(joined)[0].id}:front`);
+  assert.equal(placedWorks(front)[0].s, 2900);
+  const wallSelect = page.getByRole('combobox', { name: '配置する壁面' });
+  assert.equal(
+    await wallSelect
+      .locator('option')
+      .filter({ hasText: /ほか 1 枚/ })
+      .count(),
+    2,
+  );
+
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await addArt.click();
+  await at3D(joined, 4900, rail.z1 + 100, true, 1.5);
+  const bothSides = await waitProject(page, (p) => placedWorks(p).length === 2);
+  assert.equal(placedWorks(bothSides)[1].wallId, `partition:${parts(joined)[1].id}:back`);
+  await page.reload({ waitUntil: 'networkidle' });
+  await waitProject(page, (p) => p.name === joined.name && placedWorks(p).length === 2);
+  check(
+    'connected panels: hang a work wider than one panel from plan and 3D, with independent faces',
+  );
+
+  await page.getByRole('button', { name: /^可動壁 \d/ }).click();
+  await page
+    .locator('.partition-card')
+    .filter({ hasText: parts(joined)[1].name })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
+  await waitProject(page, (p) => parts(p).length === 1 && placedWorks(p).length === 0);
+  await undo();
+  await waitProject(page, (p) => parts(p).length === 2 && placedWorks(p).length === 2);
+  check('delete an adjoining panel: remove unsupported placements and undo in one step');
+
   assert.deepEqual(errors, []);
   await fs.writeFile(`${output}/report.json`, JSON.stringify({ checks, errors }, null, 2));
 } catch (error) {

@@ -1,21 +1,86 @@
-import { walls, fitPlacement, inFloor, clamp, mm } from './domain.js';
+import { walls, fitPlacement, inFloor, mm } from './domain.js';
 import { inventoryProblem, quantityLimit, placedCount, placementProblem } from './catalog.js';
+import {
+  anchorPlacement,
+  fitWallArea,
+  fitsWall,
+  sameWallSurface,
+  wallCoordinate,
+} from './wallSurfaces.js';
 
 const active = (project) => project.layouts.find((l) => l.id === project.activeLayoutId);
+const wallMap = (project, layout, rails = project.rails) =>
+  new Map(walls(project.building, layout.partitions, rails).map((wall) => [wall.id, wall]));
 export const placementImage = (placement, artwork) => placement?.image ?? artwork.image;
 
-export function overlapProblem(project, placement, layout = active(project)) {
+export function overlapProblem(
+  project,
+  placement,
+  layout = active(project),
+  ws = wallMap(project, layout),
+) {
   const art = project.artworks.find((a) => a.id === placement.artworkId);
+  const wall = ws.get(placement.wallId);
   for (const other of layout.placements) {
-    if (other.id === placement.id || other.wallId !== placement.wallId) continue;
+    const otherWall = ws.get(other.wallId);
+    if (other.id === placement.id || !sameWallSurface(wall, otherWall)) continue;
     const a = project.artworks.find((a) => a.id === other.artworkId);
     if (
       a &&
-      Math.abs(placement.s - other.s) < (art.width + a.width) / 2 &&
+      Math.abs(placement.s - wallCoordinate(other.s, otherWall, wall)) <
+        (art.width + a.width) / 2 &&
       placement.bottom < other.bottom + a.height &&
       other.bottom < placement.bottom + art.height
     )
       return `「${a.title}」と重なります。空いている位置を選んでください`;
+  }
+  return '';
+}
+
+// Old placements with size warnings can still be edited. Protect placements
+// that were supported by the continuous face and actually used another panel.
+export function unsupportedBridgedPlacements(
+  project,
+  layout,
+  nextPartitions,
+  nextRails = project.rails,
+) {
+  if (!layout.placements.length) return [];
+  const before = wallMap(project, layout);
+  if (![...before.values()].some((wall) => wall.surface)) return [];
+  const after = wallMap(project, { partitions: nextPartitions }, nextRails);
+  return layout.placements.filter((placement) => {
+    const wall = before.get(placement.wallId);
+    if (!wall?.surface) return false;
+    const art = project.artworks.find((artwork) => artwork.id === placement.artworkId);
+    const single = { ...wall, surface: undefined };
+    if (!art || fitsWall(single, placement, art) || !fitsWall(wall, placement, art)) return false;
+    const next = after.get(placement.wallId);
+    return !next || !fitsWall(next, placement, art);
+  });
+}
+
+export function movedSurfaceOverlap(project, layout, partitions, rails = project.rails) {
+  if (!layout.placements.length) return '';
+  const afterLayout = { ...layout, partitions };
+  const after = wallMap(project, afterLayout, rails);
+  if (![...after.values()].some((wall) => wall.surface)) return '';
+  const before = wallMap(project, layout);
+  for (const placement of layout.placements) {
+    const previous = before.get(placement.wallId);
+    const next = after.get(placement.wallId);
+    if (!previous || !next?.surface) continue;
+    if (
+      previous.start.x === next.start.x &&
+      previous.start.z === next.start.z &&
+      previous.normal.x === next.normal.x &&
+      previous.normal.z === next.normal.z &&
+      previous.tangent.x === next.tangent.x &&
+      previous.tangent.z === next.tangent.z
+    )
+      continue;
+    const problem = overlapProblem(project, placement, afterLayout, after);
+    if (problem && !overlapProblem(project, placement, layout, before)) return problem;
   }
   return '';
 }
@@ -24,14 +89,17 @@ export function previewPlacement(project, artworkId, candidate) {
   try {
     if (!art) throw new Error('作品が見つかりません');
     const layout = active(project);
-    const placement = fitPlacement(
+    const fitted = fitPlacement(
       { ...candidate, artworkId },
       art,
       project.building,
       layout.partitions,
       project.rails,
     );
-    const message = inventoryProblem(art, layout.placements) || overlapProblem(project, placement);
+    const ws = wallMap(project, layout);
+    const placement = anchorPlacement(fitted, ws.get(fitted.wallId));
+    const message =
+      inventoryProblem(art, layout.placements) || overlapProblem(project, placement, layout, ws);
     return { placement, valid: !message, message };
   } catch (err) {
     return { placement: null, valid: false, message: err.message };
@@ -77,37 +145,45 @@ export function previewArtworkAddition(project, artworkId, candidate, options) {
       limit = quantityLimit(art);
     if (limit === null || placedCount(art, layout.placements) + size.count > limit)
       throw new Error('追加する点数が残りの数量を超えています');
-    const wall = walls(project.building, layout.partitions, project.rails).find(
-      (w) => w.id === candidate.wallId && w.hangable,
-    );
-    if (!wall) throw new Error('展示可能な壁面を選んでください');
+    const ws = wallMap(project, layout);
+    const wall = ws.get(candidate.wallId);
+    if (!wall?.hangable) throw new Error('展示可能な壁面を選んでください');
     if (!Number.isFinite(candidate.s) || !Number.isFinite(candidate.bottom))
       throw new Error('追加先の座標が不正です');
     const direction = Math.sign(wall.tangent.x * wall.normal.z - wall.tangent.z * wall.normal.x);
-    const span = (size.columns - 1) * (art.width + size.gapX),
-      minS = Math.ceil(art.width / 2),
-      maxS = Math.floor(wall.length - art.width / 2 - span);
-    const fits = minS <= maxS && size.height <= wall.height;
-    const startS = fits
-      ? clamp(Math.round(candidate.s - span / 2), minS, maxS)
-      : Math.round(candidate.s - span / 2);
-    const bottom = fits
-      ? clamp(mm(candidate.bottom), 0, wall.height - size.height)
-      : mm(candidate.bottom);
-    placements = Array.from({ length: size.count }, (_, index) => ({
-      id: `preview-${index}`,
-      artworkId,
-      wallId: wall.id,
-      s:
-        startS +
-        (direction < 0 ? size.columns - 1 - (index % size.columns) : index % size.columns) *
-          (art.width + size.gapX),
-      bottom:
-        bottom + (size.rows - 1 - Math.floor(index / size.columns)) * (art.height + size.gapY),
-    }));
-    const message = !fits
+    const span = (size.columns - 1) * (art.width + size.gapX);
+    const start = { s: mm(candidate.s - span / 2), bottom: mm(candidate.bottom) };
+    const fitted = fitWallArea(
+      wall,
+      {
+        left: -art.width / 2,
+        right: span + art.width / 2,
+        bottom: 0,
+        top: size.height,
+      },
+      start.s,
+      start.bottom,
+    );
+    const { s: startS, bottom } = fitted || start;
+    placements = Array.from({ length: size.count }, (_, index) =>
+      anchorPlacement(
+        {
+          id: `preview-${index}`,
+          artworkId,
+          wallId: wall.id,
+          s:
+            startS +
+            (direction < 0 ? size.columns - 1 - (index % size.columns) : index % size.columns) *
+              (art.width + size.gapX),
+          bottom:
+            bottom + (size.rows - 1 - Math.floor(index / size.columns)) * (art.height + size.gapY),
+        },
+        wall,
+      ),
+    );
+    const message = !fitted
       ? '行列全体が壁面に収まりません。点数・列数・間隔を変更してください'
-      : placements.map((p) => overlapProblem(project, p)).find(Boolean) || '';
+      : placements.map((p) => overlapProblem(project, p, layout, ws)).find(Boolean) || '';
     return {
       placement: placements[0],
       placements,
@@ -136,49 +212,55 @@ export function previewMove(project, placementId, candidate, placementIds = [pla
     if (!ids.includes(placementId)) throw new Error('つかんだ作品を移動対象に含めてください');
     const originals = ids.map((id) => layout.placements.find((p) => p.id === id));
     if (originals.some((p) => !p)) throw new Error('移動する作品が見つかりません');
-    if (originals.some((p) => p.wallId !== original.wallId))
+    const ws = wallMap(project, layout);
+    const source = ws.get(original.wallId);
+    if (ids.length > 1 && originals.some((p) => !sameWallSurface(ws.get(p.wallId), source)))
       throw new Error('まとめて移動する作品は同じ壁面から選択してください');
-    const ws = walls(project.building, layout.partitions, project.rails);
-    const target = ws.find((w) => w.id === (candidate.wallId ?? original.wallId) && w.hangable);
-    if (!target) throw new Error('展示可能な壁面を選んでください');
-    const source = ws.find((w) => w.id === original.wallId);
-    if (ids.length > 1 && !source) throw new Error('移動元の壁面が見つかりません');
+    const target = ws.get(candidate.wallId ?? original.wallId);
+    if (!target?.hangable) throw new Error('展示可能な壁面を選んでください');
     const facing = (w) => w.tangent.x * w.normal.z - w.tangent.z * w.normal.x;
     const direction = source ? Math.sign(facing(source) * facing(target)) : 1;
     const entries = originals.map((p) => {
       const art = project.artworks.find((a) => a.id === p.artworkId);
       const problem = placementProblem(art);
       if (problem) throw new Error(problem);
-      return { p, art, ds: (p.s - original.s) * direction, db: p.bottom - original.bottom };
+      const relativeS = source ? wallCoordinate(p.s, ws.get(p.wallId), source) - original.s : 0;
+      return { p, art, ds: mm(relativeS * direction), db: p.bottom - original.bottom };
     });
     // Clamp one common translation, never individual works. Integer limits also
     // account for odd frame widths and keep every relative offset unchanged.
-    const minS = Math.ceil(Math.max(...entries.map(({ art, ds }) => art.width / 2 - ds)));
-    const maxS = Math.floor(
-      Math.min(...entries.map(({ art, ds }) => target.length - art.width / 2 - ds)),
-    );
-    const minBottom = Math.max(...entries.map(({ db }) => -db));
-    const maxBottom = Math.min(...entries.map(({ art, db }) => target.height - art.height - db));
-    if (minS > maxS || minBottom > maxBottom)
-      throw new Error('作品全体が壁面に収まりません。より広い壁面を選んでください');
-    const s = mm(candidate.s ?? original.s),
+    const bounds = {
+      left: Math.min(...entries.map(({ art, ds }) => ds - art.width / 2)),
+      right: Math.max(...entries.map(({ art, ds }) => ds + art.width / 2)),
+      bottom: Math.min(...entries.map(({ db }) => db)),
+      top: Math.max(...entries.map(({ art, db }) => db + art.height)),
+    };
+    const initialS = sameWallSurface(source, target)
+      ? wallCoordinate(original.s, source, target)
+      : original.s;
+    const s = mm(candidate.s ?? initialS),
       bottom = mm(candidate.bottom ?? original.bottom);
     if (!Number.isFinite(s) || !Number.isFinite(bottom)) throw new Error('移動先の座標が不正です');
-    const anchorS = clamp(s, minS, maxS),
-      anchorBottom = clamp(bottom, minBottom, maxBottom);
-    const placements = entries.map(({ p, ds, db }) => ({
-      ...p,
-      wallId: target.id,
-      s: anchorS + ds,
-      bottom: anchorBottom + db,
-    }));
+    const fitted = fitWallArea(target, bounds, s, bottom);
+    if (!fitted) throw new Error('作品全体が壁面に収まりません。より広い壁面を選んでください');
+    const placements = entries.map(({ p, ds, db }) =>
+      anchorPlacement(
+        {
+          ...p,
+          wallId: target.id,
+          s: fitted.s + ds,
+          bottom: fitted.bottom + db,
+        },
+        target,
+      ),
+    );
     const changed = new Map(placements.map((p) => [p.id, p]));
     const nextLayout = {
       ...layout,
       placements: layout.placements.map((p) => changed.get(p.id) || p),
     };
     const message =
-      placements.map((p) => overlapProblem(project, p, nextLayout)).find(Boolean) || '';
+      placements.map((p) => overlapProblem(project, p, nextLayout, ws)).find(Boolean) || '';
     return { placement: changed.get(placementId), placements, valid: !message, message };
   } catch (err) {
     return { placement: null, placements: [], valid: false, message: err.message };
@@ -233,7 +315,8 @@ export function assertInventoryChange(before, next) {
           `${art.title}：${layout.name}に${count}点配置中です。数量${limit ?? '未定'}を超える追加・数量の減少はできません`,
         );
     }
-    if (previous)
+    if (previous) {
+      const ws = wallMap(next, layout);
       for (const placement of layout.placements) {
         const old = previous.placements.find((p) => p.id === placement.id);
         if (
@@ -243,9 +326,10 @@ export function assertInventoryChange(before, next) {
           old.bottom === placement.bottom
         )
           continue;
-        const problem = overlapProblem(next, placement, layout);
+        const problem = overlapProblem(next, placement, layout, ws);
         if (problem) throw new Error(problem);
       }
+    }
   }
 }
 // Coordinates are millimetres. Surface normals face into the usable room.

@@ -1,5 +1,13 @@
 import { walls, clamp, mm } from './domain.js';
 import { overlapProblem } from './artworkPlacement.js';
+import {
+  anchorPlacement,
+  fitsWall,
+  sameWallSurface,
+  wallCoordinate,
+  wallSpan,
+  wallSurfaceName,
+} from './wallSurfaces.js';
 
 const alignments = {
   left: ['x', 0],
@@ -23,30 +31,38 @@ export function arrangeArtworks(project, ids, options) {
   const selected = [...new Set(ids)].map((id) => layout.placements.find((p) => p.id === id));
   if (selected.some((p) => !p)) throw new Error('選択した作品の配置が見つかりません');
   if (selected.length < 2) throw new Error('同じ壁の作品を2点以上選択してください');
-  if (new Set(selected.map((p) => p.wallId)).size !== 1)
-    throw new Error('整列・均等配置は同じ壁面の作品を選択してください');
-  const wall = walls(project.building, layout.partitions, project.rails).find(
-    (w) => w.id === selected[0].wallId && w.hangable,
+  const ws = new Map(
+    walls(project.building, layout.partitions, project.rails).map((w) => [w.id, w]),
   );
-  if (!wall) throw new Error('選択した作品の壁面が見つかりません');
+  const wall = ws.get(selected[0].wallId);
+  if (!wall?.hangable) throw new Error('選択した作品の壁面が見つかりません');
+  if (selected.some((p) => !sameWallSurface(ws.get(p.wallId), wall)))
+    throw new Error('整列・均等配置は同じ壁面の作品を選択してください');
   const direction = Math.sign(wall.tangent.x * wall.normal.z - wall.tangent.z * wall.normal.x);
   const records = selected.map((p) => {
     const art = project.artworks.find((a) => a.id === p.artworkId);
     if (!art || !(art.width > 0) || !(art.height > 0))
       throw new Error('作品の実寸を確認してください');
-    return { p, art, x: direction * p.s, y: -p.bottom - art.height / 2 };
+    return {
+      p,
+      art,
+      x: direction * wallCoordinate(p.s, ws.get(p.wallId), wall),
+      y: -p.bottom - art.height / 2,
+    };
   });
   const size = (r, axis) => (axis === 'x' ? r.art.width : r.art.height);
   const bounds = (axis) => ({
     start: Math.min(...records.map((r) => r[axis] - size(r, axis) / 2)),
     end: Math.max(...records.map((r) => r[axis] + size(r, axis) / 2)),
   });
+  const span = wallSpan(wall);
+  const height = wall.surface ? Math.max(...wall.surface.heights) : wall.height;
   const limits = {
-    x: direction < 0 ? [-wall.length, 0] : [0, wall.length],
-    y: [-wall.height, 0],
+    x: direction < 0 ? [-span.end, -span.start] : [span.start, span.end],
+    y: [-height, 0],
   };
   const outside = () =>
-    new Error(`「${wall.name}」に収まりません。位置・すき間・列数を調整してください`);
+    new Error(`「${wallSurfaceName(wall)}」に収まりません。位置・すき間・列数を調整してください`);
   // Integer s and bottom are stored in the project. Translate the computed
   // arrangement by one common amount whenever its original anchor overflows.
   function fitAxis(axis) {
@@ -158,11 +174,15 @@ export function arrangeArtworks(project, ids, options) {
   const changes = new Map(
     records.map((r) => [
       r.p.id,
-      {
-        ...r.p,
-        s: mm(direction * r.x),
-        bottom: mm(-r.y - r.art.height / 2),
-      },
+      anchorPlacement(
+        {
+          ...r.p,
+          wallId: wall.id,
+          s: mm(direction * r.x),
+          bottom: mm(-r.y - r.art.height / 2),
+        },
+        wall,
+      ),
     ]),
   );
   const placements = layout.placements.map((p) => changes.get(p.id) || p);
@@ -171,14 +191,8 @@ export function arrangeArtworks(project, ids, options) {
   // partial edits or collisions with works outside the selection.
   for (const { p, art } of records) {
     const q = changes.get(p.id);
-    if (
-      q.s - art.width / 2 < 0 ||
-      q.s + art.width / 2 > wall.length ||
-      q.bottom < 0 ||
-      q.bottom + art.height > wall.height
-    )
-      throw outside();
-    const problem = overlapProblem(project, q, nextLayout);
+    if (!fitsWall(ws.get(q.wallId), q, art)) throw outside();
+    const problem = overlapProblem(project, q, nextLayout, ws);
     if (problem) throw new Error(problem);
   }
   return placements;

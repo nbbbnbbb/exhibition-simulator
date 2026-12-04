@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createProject, validateProject, layoutIssues, walls } from '../src/domain.js';
+import {
+  createProject,
+  validateProject,
+  layoutIssues,
+  positionOnWall,
+  walls,
+} from '../src/domain.js';
 import {
   newPlacement,
   previewPlacement,
@@ -10,7 +16,12 @@ import {
   movedPlacement,
   movedPlacements,
   pickPlanWall,
+  previewArtworkAddition,
+  unsupportedBridgedPlacements,
 } from '../src/artworkPlacement.js';
+import { arrangeArtworks } from '../src/artworkArrangement.js';
+import { previewPartitionMove } from '../src/partitionPlacement.js';
+import { wallSurfaceId } from '../src/wallSurfaces.js';
 import { inventoryProblem, quantityLimit } from '../src/catalog.js';
 import { DEFAULT_LABELS, normalizeLabels, artworkLabelRows } from '../src/artworkLabels.js';
 import * as THREE from 'three';
@@ -30,6 +41,157 @@ function groupProject() {
   return project;
 }
 const groupIds = ['p-1', 'p-2'];
+
+function adjoiningWalls() {
+  const project = createProject();
+  const layout = project.layouts[0];
+  const line = project.rails.find((rail) => rail.id === 'rail-cross-3');
+  const panel = {
+    id: 'left',
+    name: '左壁',
+    railId: line.id,
+    s: 2500,
+    width: 3000,
+    height: 5000,
+    thickness: 200,
+  };
+  const reversed = { ...line, id: 'reverse', x1: line.x2, x2: line.x1 };
+  project.rails.push(reversed);
+  const right = { ...panel, id: 'right', name: '右壁', railId: reversed.id, s: line.x2 - 5500 };
+  layout.partitions = [panel, right];
+  layout.placements = [];
+  Object.assign(project.artworks[0], { width: 4200, height: 800, quantity: 3 });
+  Object.assign(project.artworks[1], { width: 1000, height: 800, quantity: 5 });
+  return { project, layout, line, panel, right };
+}
+
+test('逆方向のラインでも接続面をまたいで配置でき、反対面は独立している', () => {
+  const { project, layout, line, right } = adjoiningWalls();
+  const art = project.artworks[0];
+  const z = line.z1 - 100;
+  const plan = pickPlanWall(project, { x: 3900, z: z - 2 }, 30);
+  const three = pickWall(project, { x: 4100, y: 1500, z: z - 2000 }, { x: 0, y: 0, z: 1 });
+  assert.equal(plan.wall.id, 'partition:left:front');
+  assert.equal(three.wall.id, 'partition:right:back');
+  assert.equal(wallSurfaceId(plan.wall), wallSurfaceId(three.wall));
+  const placed = newPlacement(project, art.id, candidate(plan.s, 700, plan.wall.id));
+  assert.equal(placed.s, 2900);
+  assert.equal(positionOnWall(plan.wall, placed.s, placed.bottom, art).x, 3900);
+  layout.placements.push(placed);
+  assert.doesNotThrow(() => validateProject(JSON.parse(JSON.stringify(project))));
+  assert.doesNotMatch(
+    layoutIssues(project)
+      .map((issue) => issue.message)
+      .join('\n'),
+    /壁の範囲外/,
+  );
+  const otherArt = project.artworks[1];
+  assert.match(
+    previewPlacement(project, otherArt.id, candidate(three.s, 700, three.wall.id)).message,
+    /重なります/,
+  );
+  assert.equal(
+    previewPlacement(project, otherArt.id, candidate(three.s, 700, 'partition:right:front')).valid,
+    true,
+  );
+
+  const separated = layout.partitions.map((p) => (p.id === right.id ? { ...p, s: p.s - 500 } : p));
+  assert.deepEqual(unsupportedBridgedPlacements(project, layout, separated), [placed]);
+  const moved = previewPartitionMove(project, right, { x: 6000, z: line.z1 }, 20);
+  assert.equal(moved.valid, false);
+  assert.match(moved.message, /壁をまたいで/);
+  assert.deepEqual(unsupportedBridgedPlacements(project, layout, [layout.partitions[0]]), [placed]);
+});
+
+test('高さが異なる接続面では低い壁に収め、離れた壁や曲がり角をまたがない', () => {
+  const { project, right, line } = adjoiningWalls();
+  right.height = 2000;
+  const wide = project.artworks[0];
+  const across = previewPlacement(project, wide.id, candidate(2900, 3300, 'partition:left:front'));
+  assert.equal(across.valid, true);
+  assert.equal(across.placement.bottom, 1200);
+  const narrow = previewPlacement(
+    project,
+    project.artworks[1].id,
+    candidate(1200, 3300, 'partition:left:front'),
+  );
+  assert.equal(narrow.placement.bottom, 3300);
+  right.s -= 2;
+  assert.equal(
+    previewPlacement(project, wide.id, candidate(2900, 700, 'partition:left:front')).valid,
+    false,
+  );
+  project.rails.push({ ...line, id: 'turn', x1: 4100, x2: 4100, z2: line.z1 + 3000 });
+  right.railId = 'turn';
+  right.s = 1500;
+  assert.equal(
+    previewPlacement(project, wide.id, candidate(2900, 700, 'partition:left:front')).valid,
+    false,
+  );
+});
+
+test('逆向きの隣接パネルにも一括追加・複数移動・整列を適用する', () => {
+  const { project, layout } = adjoiningWalls();
+  const art = project.artworks[1];
+  const result = previewArtworkAddition(
+    project,
+    art.id,
+    candidate(3000, 700, 'partition:left:front'),
+    {
+      count: 2,
+      columns: 2,
+      gapX: 500,
+      gapY: 0,
+    },
+  );
+  assert.equal(result.valid, true);
+  assert.deepEqual(
+    result.placements.map((p) => p.wallId),
+    ['partition:right:back', 'partition:left:front'],
+  );
+  layout.placements = result.placements;
+  const ids = layout.placements.map((p) => p.id);
+  const moved = previewMove(project, ids[0], { bottom: 900 }, ids);
+  assert.equal(moved.valid, true);
+  assert.deepEqual(
+    moved.placements.map((p) => [p.wallId, p.s]),
+    result.placements.map((p) => [p.wallId, p.s]),
+  );
+  layout.placements[1].bottom = 900;
+  const aligned = arrangeArtworks(project, ids, { mode: 'align', alignment: 'top' });
+  assert.deepEqual(
+    aligned.map((p) => p.bottom),
+    [900, 900],
+  );
+});
+
+test('奇数幅のスナップで生じる0.5 mmの継ぎ目をまたいでも整数座標で保存する', () => {
+  const { project, layout, right } = adjoiningWalls();
+  right.width = 3001;
+  right.s -= 1;
+  const placed = newPlacement(
+    project,
+    project.artworks[0].id,
+    candidate(3200, 1000, 'partition:left:front'),
+  );
+  assert.ok(Number.isInteger(placed.s));
+  layout.placements.push(placed);
+  assert.doesNotThrow(() => validateProject(project));
+});
+
+test('可動壁を別の連続面に移すと作品が重なる場合は壁の移動を拒否する', () => {
+  const { project, layout, line, panel } = adjoiningWalls();
+  const otherLine = { ...line, id: 'other', z1: line.z1 + 2000, z2: line.z2 + 2000 };
+  project.rails.push(otherLine);
+  layout.partitions.push({ ...panel, id: 'other', railId: otherLine.id, s: 5500 });
+  layout.placements.push(
+    newPlacement(project, project.artworks[0].id, candidate(2900, 700, 'partition:left:front')),
+    newPlacement(project, project.artworks[1].id, candidate(1000, 700, 'partition:other:front')),
+  );
+  const preview = previewPartitionMove(project, panel, { x: 2500, z: otherLine.z1 }, 20);
+  assert.equal(preview.valid, false);
+  assert.match(preview.message, /重なります/);
+});
 
 test('複数作品を共通の移動量で動かし、元の選択位置との衝突を除外する', () => {
   const project = groupProject(),
