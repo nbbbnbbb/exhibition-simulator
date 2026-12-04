@@ -57,6 +57,33 @@ const waitSaved = async (predicate) => {
   }
   throw new Error('IndexedDB did not reach the expected state');
 };
+const selectCrop = async (left, top, right, bottom) => {
+  const frame = page.locator('.intake-crop-frame');
+  await frame.scrollIntoViewIfNeeded();
+  const box = await frame.boundingBox();
+  const edge = (fraction, size) => Math.max(0.2, Math.min(size - 0.2, fraction * size));
+  await page.mouse.move(box.x + edge(left, box.width), box.y + edge(top, box.height));
+  await page.mouse.down();
+  await page.mouse.move(box.x + edge(right, box.width), box.y + edge(bottom, box.height), {
+    steps: 5,
+  });
+  await page.mouse.up();
+};
+const imageSample = (source) =>
+  page.evaluate(async (src) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    return {
+      size: [canvas.width, canvas.height],
+      rgb: [...ctx.getImageData(canvas.width >> 1, canvas.height >> 2, 1, 1).data].slice(0, 3),
+    };
+  }, source);
 
 try {
   await page.goto(process.env.APP_URL || 'http://127.0.0.1:5173', { waitUntil: 'networkidle' });
@@ -219,6 +246,65 @@ try {
   await close();
   const projectJSON = JSON.parse(await saveDownload('書き出す', 'project.ma.json'));
   assert.equal(projectJSON.artworks.find((a) => a.title === '画像なし作品').depth, 40);
+  // Crop the original upload, then crop the saved image without having the file.
+  const fixture = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 80;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f00';
+    ctx.fillRect(0, 0, 80, 80);
+    ctx.fillStyle = '#0f0';
+    ctx.fillRect(80, 0, 80, 40);
+    ctx.fillStyle = '#00f';
+    ctx.fillRect(80, 40, 80, 40);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const cropTitle = 'トリミング検証';
+  const cropArt = (p) => p?.artworks.find((a) => a.title === cropTitle);
+  await page.getByRole('button', { name: '作品を登録', exact: true }).click();
+  await page.locator('.modal input[type=file]').setInputFiles({
+    name: cropTitle + '.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(fixture, 'base64'),
+  });
+  await page.getByAltText('作品画像プレビュー', { exact: true }).waitFor();
+  await selectCrop(0.5, 0, 1, 1);
+  await page.getByRole('button', { name: 'ライブラリに登録', exact: true }).click();
+  await waitSaved(cropArt);
+  const firstCrop = cropArt(await stored()).image;
+  const firstSample = await imageSample(firstCrop);
+  assert.deepEqual(firstSample.size, [80, 80]);
+  assert.ok(firstSample.rgb[1] > 220 && firstSample.rgb[0] < 20);
+
+  const openCrop = async () => {
+    await page.getByRole('button', { name: `${cropTitle}を編集`, exact: true }).click();
+    await page.getByRole('button', { name: '画像をトリミング', exact: true }).click();
+    await page.getByText('保存プレビュー', { exact: true }).waitFor();
+  };
+  await openCrop();
+  await selectCrop(0, 0.5, 1, 1);
+  await page.getByRole('button', { name: '画像の変更を取り消す', exact: true }).click();
+  assert.equal(
+    await page.getByAltText('作品画像プレビュー', { exact: true }).getAttribute('src'),
+    firstCrop,
+  );
+  await close();
+  await openCrop();
+  await selectCrop(0, 0.5, 1, 1);
+  await page.getByRole('button', { name: '変更を保存', exact: true }).click();
+  await waitSaved((p) => cropArt(p)?.image !== firstCrop);
+  const secondCrop = cropArt(await stored()).image;
+  const secondSample = await imageSample(secondCrop);
+  assert.deepEqual(secondSample.size, [80, 40]);
+  assert.ok(secondSample.rgb[2] > 220 && secondSample.rgb[1] < 20);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: `${cropTitle}を編集`, exact: true }).click();
+  assert.equal(
+    await page.getByAltText('作品画像プレビュー', { exact: true }).getAttribute('src'),
+    secondCrop,
+  );
+  await close();
   await openList();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -244,6 +330,7 @@ try {
       'undo',
       'deletion persists',
       'project export',
+      'crop new artwork, cancel and recrop a saved image, persist after reload',
       'mobile overflow',
     ],
     browserErrors: errors,

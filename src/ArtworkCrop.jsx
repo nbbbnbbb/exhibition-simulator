@@ -11,7 +11,15 @@ function point(event) {
   };
 }
 
-export default function ArtworkCrop({ src, crop, onChange, onImageError }) {
+export default function ArtworkCrop({
+  src,
+  crop,
+  onChange,
+  onImageLoad,
+  onImageError,
+  previewLabel = '送信プレビュー',
+  previewAlt = '送信するトリミング後の画像',
+}) {
   const [aspect, setAspect] = useState(null);
   const [drag, setDrag] = useState(null);
   const start = useRef(null);
@@ -63,7 +71,10 @@ export default function ArtworkCrop({ src, crop, onChange, onImageError }) {
             src={src}
             alt="トリミング前の作品画像"
             draggable={false}
-            onLoad={(event) => setAspect(event.target.naturalWidth / event.target.naturalHeight)}
+            onLoad={(event) => {
+              setAspect(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight);
+              onImageLoad?.();
+            }}
             onError={onImageError}
           />
           {aspect && (
@@ -80,7 +91,7 @@ export default function ArtworkCrop({ src, crop, onChange, onImageError }) {
         </div>
         {aspect && (
           <figure className="intake-crop-result">
-            <figcaption>送信プレビュー</figcaption>
+            <figcaption>{previewLabel}</figcaption>
             <div
               style={{
                 aspectRatio: (aspect * width) / height,
@@ -89,7 +100,7 @@ export default function ArtworkCrop({ src, crop, onChange, onImageError }) {
             >
               <img
                 src={src}
-                alt="送信するトリミング後の画像"
+                alt={previewAlt}
                 style={{
                   width: `${10000 / width}%`,
                   left: `${(-100 * box.left) / width}%`,
