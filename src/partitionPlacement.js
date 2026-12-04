@@ -1,4 +1,5 @@
 import { clamp, fitPartition, partitionGeometry, railGeometry, walls } from './domain.js';
+import { movedSurfaceOverlap, unsupportedBridgedPlacements } from './artworkPlacement.js';
 
 const SNAP_DISTANCE = 200;
 const activePartitions = (project) =>
@@ -57,6 +58,14 @@ export function assertPartitionClear(
     partition.s,
   );
   if (conflict) throw new Error(conflict.message);
+}
+
+export function partitionArtworkProblem(project, layout, partitions, rails) {
+  const [placement] = unsupportedBridgedPlacements(project, layout, partitions, rails);
+  const artwork = placement && project.artworks.find((art) => art.id === placement.artworkId);
+  return artwork
+    ? `壁をまたいでいる「${artwork.title}」を先に移動してください`
+    : movedSurfaceOverlap(project, layout, partitions, rails);
 }
 
 function fitPartitionPreview(project, partition, movingId) {
@@ -149,5 +158,10 @@ export function previewPartitionMove(
     return { partition: null, valid: false, message: '可動壁を配置ラインに重ねてください' };
   const step = fine ? 1 : 10;
   const next = { ...partition, railId: rail.railId, s: Math.round(rail.s / step) * step };
-  return fitPartitionPreview(project, next, partition.id);
+  const result = fitPartitionPreview(project, next, partition.id);
+  if (!result.valid) return result;
+  const layout = project.layouts.find((item) => item.id === project.activeLayoutId);
+  const partitions = layout.partitions.map((p) => (p.id === partition.id ? result.partition : p));
+  const message = partitionArtworkProblem(project, layout, partitions);
+  return message ? { ...result, valid: false, message } : result;
 }

@@ -21,6 +21,7 @@ import { validateSceneObject, objectFootprint } from './sceneObjects.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
 import { makeSteelFrame } from './SteelFrames3D.js';
 import { makeSteelLineFace, highlightSteelLineFace } from './SteelLineFaces3D.js';
+import { wallSpan } from './wallSurfaces.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
 import { validateFrame, frameGeometry } from './steelFrames.js';
 import {
@@ -2093,12 +2094,13 @@ export const Scene = forwardRef(function Scene(
       image.userData.placementId = p.id;
       image.receiveShadow = true;
       g.add(image);
+      const mountingSpan = wallSpan(w);
       e.artworkSurfaces.set(p.id, {
         art: a,
         group: g,
         image,
         material: image.material,
-        wallLength: w.length,
+        wallLength: mountingSpan.end - mountingSpan.start,
       });
       e.artGroup.add(g);
     }
