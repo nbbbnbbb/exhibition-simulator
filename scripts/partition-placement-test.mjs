@@ -84,8 +84,8 @@ try {
   assert.equal(await page.locator('.partition-floor-line').count(), 0);
   await start();
   assert.equal(await page.locator('.partition-floor-line').count(), project.rails.length);
-  await pointOnPlan(page, 1650, rail.z1);
-  assert.deepEqual(await preview(), { railId: rail.id, s: 1500, valid: true });
+  await pointOnPlan(page, 1490, rail.z1);
+  assert.deepEqual(await preview(), { railId: rail.id, s: 1350, valid: true });
   await pointOnPlan(page, 3304, rail.z1);
   await page.waitForFunction(
     () => document.querySelector('.scene-host').dataset.partitionPreviewValid === 'true',
@@ -103,7 +103,7 @@ try {
   assert.equal(parts(saved)[0].railId, pending.railId);
   assert.equal(await page.locator('.partition-floor-line').count(), 0);
   assert.equal(await floorToggle.isChecked(), false);
-  assert.equal(await page.getByTestId('partition-width').inputValue(), '3000');
+  assert.equal(await page.getByTestId('partition-width').inputValue(), '2700');
   await undo();
   await waitProject(page, (p) => parts(p).length === 0);
   await page.getByRole('button', { name: 'やり直す', exact: true }).click();
@@ -114,7 +114,7 @@ try {
 
   await start();
   await pointOnPlan(page, 100, rail.z1);
-  assert.equal((await preview()).s, 1500);
+  assert.equal((await preview()).s, 1350);
   await pointOnPlan(page, -7000, 20000, true);
   assert.equal((await preview()).valid, false);
   assert.equal(await page.locator('.plan-partition-preview').count(), 0);
@@ -154,25 +154,25 @@ try {
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await start();
-  await at3D(project, 5700, rail.z1, true);
+  await at3D(project, 5650, rail.z1, true);
   assert.equal((await preview()).valid, false);
   assert.equal(await host.getAttribute('data-placing-partition'), 'true');
-  await at3D(project, 6250, rail.z1);
+  await at3D(project, 5950, rail.z1);
   await page.waitForFunction(
     () => document.querySelector('.scene-host').dataset.partitionPreviewValid === 'true',
   );
   pending = await preview();
   assert.equal(pending.railId, rail.id);
-  assert.equal(pending.s, 6300);
+  assert.equal(pending.s, 6000);
   assert.equal(parts(await storedProject(page)).length, 1);
   await page.screenshot({ path: `${output}/3d-preview.png`, fullPage: true });
-  await at3D(project, 6250, rail.z1, true);
+  await at3D(project, 5950, rail.z1, true);
   saved = await waitProject(page, (p) => parts(p).length === 2);
   assert.equal(parts(saved)[1].s, pending.s);
   assert.equal(parts(saved)[1].railId, rail.id);
   assert.equal(await host.getAttribute('data-placing-partition'), 'false');
 
-  await at3D(project, 6300, rail.z1, false, 2.5);
+  await at3D(project, 6000, rail.z1, false, 2.5);
   await page.mouse.down();
   await at3D(project, 5200, rail.z1, false, 2.5);
   await page.getByText('可動壁を移動中', { exact: true }).waitFor();
@@ -192,7 +192,7 @@ try {
 
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
   await page.getByRole('button', { name: '平面', exact: true }).click();
-  await pointOnPlan(page, 6300, rail.z1);
+  await pointOnPlan(page, 6000, rail.z1);
   await page.mouse.down();
   await pointOnPlan(page, 5000, rail.z1);
   await page.getByText('可動壁を移動中', { exact: true }).waitFor();
@@ -204,7 +204,7 @@ try {
   await page.mouse.up();
   await page.getByText(/と重なる位置には配置できません/).waitFor();
   assert.deepEqual(parts(await storedProject(page)), parts(saved));
-  await pointOnPlan(page, 6300, rail.z1);
+  await pointOnPlan(page, 6000, rail.z1);
   await page.mouse.down();
   await pointOnPlan(page, 5100, rail.z1);
   assert.equal(await plan.getAttribute('data-partition-preview-valid'), 'false');
@@ -215,12 +215,12 @@ try {
   await waitProject(page, (p) => parts(p)[1]?.railId === rail.id);
   check('plan: drag through an overlapping position, reject release there, and move past it');
 
-  await pointOnPlan(page, 6300, rail.z1, true);
+  await pointOnPlan(page, 6000, rail.z1, true);
   const center = page.getByTestId('partition-s');
   await center.fill('5000');
   await center.press('Tab');
-  assert.equal(await center.inputValue(), '6300');
-  assert.equal(parts(await storedProject(page))[1].s, 6300);
+  assert.equal(await center.inputValue(), '6000');
+  assert.equal(parts(await storedProject(page))[1].s, 6000);
   check('inspector: reject an overlapping center coordinate and restore the saved value');
 
   await start();
@@ -271,10 +271,10 @@ try {
   await page.getByRole('button', { name: /^作品 \d/ }).click();
   const addArt = page.getByRole('button', { name: `${art.title}を配置`, exact: true });
   await addArt.click();
-  await pointOnPlan(page, 4700, rail.z1 - 130, true);
+  await pointOnPlan(page, 4550, rail.z1 - 130, true);
   const front = await waitProject(page, (p) => placedWorks(p).length === 1);
   assert.equal(placedWorks(front)[0].wallId, `partition:${parts(joined)[0].id}:front`);
-  assert.equal(placedWorks(front)[0].s, 2900);
+  assert.equal(placedWorks(front)[0].s, 2600);
   const wallSelect = page.getByRole('combobox', { name: '配置する壁面' });
   assert.equal(
     await wallSelect
@@ -285,8 +285,16 @@ try {
   );
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
   await addArt.click();
-  await at3D(joined, 4900, rail.z1 + 100, true, 1.5);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await at3D(joined, 5100, rail.z1 + 100, false, 1.5);
+  await page.waitForFunction(
+    () => document.querySelector('.scene-host').dataset.previewValid === 'true',
+  );
+  await at3D(joined, 5100, rail.z1 + 100, true, 1.5);
   const bothSides = await waitProject(page, (p) => placedWorks(p).length === 2);
   assert.equal(placedWorks(bothSides)[1].wallId, `partition:${parts(joined)[1].id}:back`);
   await page.reload({ waitUntil: 'networkidle' });

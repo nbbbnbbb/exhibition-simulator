@@ -213,11 +213,42 @@ body:has(.intake-page) {
   margin-bottom: 4px;
   color: #4d6251;
 }
-.intake-crop-result div {
+.intake-crop-face {
   width: 100%;
   position: relative;
   overflow: hidden;
   background: #e5e9e0;
+}
+.intake-crop-content {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.intake-crop-content canvas {
+  width: 100%;
+  height: 100%;
+}
+.intake-crop-margins {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.intake-crop-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.intake-crop-margin-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 6px;
+}
+.intake-crop-margin-values input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .intake-crop-result img {
   position: absolute;
@@ -278,7 +309,7 @@ body:has(.intake-page) {
   .intake-crop-images {
     grid-template-columns: minmax(0, 1fr);
   }
-  .intake-crop-result div {
+  .intake-crop-face {
     width: min(100%, 270px);
   }
 }

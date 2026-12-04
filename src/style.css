@@ -572,6 +572,8 @@ h3 {
   left: 18px;
   bottom: 43px;
   display: flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 36px);
   gap: 8px;
   align-items: center;
 }
@@ -581,7 +583,8 @@ h3 {
   box-shadow: 0 2px 6px #4653350f;
   backdrop-filter: blur(5px);
 }
-.vr-button {
+.vr-button,
+.walk-adjust-button {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -591,6 +594,14 @@ h3 {
   border-radius: 4px;
   color: #5d7052;
   font-size: 10px;
+}
+.walk-adjust-button {
+  white-space: nowrap;
+}
+.walk-adjust-button[aria-pressed='true'] {
+  background: #dce8d5;
+  border-color: #8da680;
+  color: #3b5634;
 }
 .vr-button > span {
   font-size: 8px;
@@ -618,6 +629,7 @@ h3 {
   background: #f5f5eae0;
   padding: 7px 10px;
   border-radius: 3px;
+  pointer-events: none;
 }
 .plan-panel {
   width: 30%;

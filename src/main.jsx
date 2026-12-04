@@ -8,6 +8,7 @@ import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
 import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
 import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
+import { imageMarginsProblem } from './imageMargins.js';
 import { cropReady } from './imagePerspective.js';
 import CloudProjects from './CloudProjects.jsx';
 import { cloudURL, parseCloudURL, readCloudProject } from './cloudStorage.js';
@@ -447,6 +448,8 @@ function App() {
     [mode, setMode] = useState('orbit'),
     [inspectorTab, setInspectorTab] = useState('placement'),
     [camera, setCamera] = useState(null);
+  const [walkStartPosition, setWalkStartPosition] = useState(null);
+  const [walkAdjusting, setWalkAdjusting] = useState(false);
   const [modal, setModal] = useState(null),
     [notice, setNotice] = useState(''),
     [compareId, setCompareId] = useState(''),
@@ -477,10 +480,12 @@ function App() {
   const steelLineTool = drawingSteelLines
     ? { ...steelLineSettings, start: steelLineStart, phase: steelLinePhase }
     : null;
-  useEffect(closeContextMenu, [project, view, mode, modal, libraryTab]);
+  useEffect(closeContextMenu, [project, view, mode, walkAdjusting, modal, libraryTab]);
   useEffect(cancelPartitionPlacement, [project.activeLayoutId, modal, libraryTab]);
   useEffect(() => {
     if (mode !== 'orbit') cancelPartitionPlacement();
+    if (mode !== 'walk') setWalkAdjusting(false);
+    if (mode !== 'walk-start') setWalkStartPosition(null);
   }, [mode]);
   useEffect(() => setPartitionPreview(null), [view]);
   const cancelSteelLine = useCallback(() => {
@@ -637,6 +642,19 @@ function App() {
     if (placingArtworkId && !placingArt) cancelPlacement();
   }, [placingArtworkId, placingArt]);
   const tell = useCallback((message) => setNotice(message), []);
+  function chooseWalkStart() {
+    if (mode !== 'orbit') return;
+    cancelPartitionPlacement();
+    cancelSteelLine();
+    cancelPlacement();
+    tell('');
+    setWalkStartPosition(null);
+    setMode('walk-start');
+  }
+  function toggleWalkAdjustment() {
+    if (walkAdjusting) cancelPlacement();
+    setWalkAdjusting(!walkAdjusting);
+  }
   const applyOpenedProject = useCallback((data) => {
     const d = validateProject(data);
     setHistory((h) => ({ past: [...h.past.slice(-39), h.present], present: d, future: [] }));
@@ -1217,12 +1235,14 @@ function App() {
       const art = project.artworks.find((a) => a.id === artworkId);
       const problem = placementProblem(art) || inventoryProblem(art, layout.placements);
       if (problem) return tell(problem);
+      if (mode === 'walk-start') setMode('orbit');
+      if (mode === 'walk') setWalkAdjusting(true);
       setPlacingArtworkId(artworkId);
       setPlacingArtworkBatch(batch);
       setPlacementPreview(null);
       setNotice('');
     },
-    [project.artworks, layout.placements, cancelPartitionPlacement, cancelSteelLine, tell],
+    [project.artworks, layout.placements, mode, cancelPartitionPlacement, cancelSteelLine, tell],
   );
   function commitPlacement(candidate) {
     if (!placingArtworkId) return;
@@ -2030,6 +2050,10 @@ function App() {
                 selected={selected}
                 compare={compare}
                 mode={mode}
+                walkStartPosition={walkStartPosition}
+                walkAdjusting={walkAdjusting}
+                onWalkStartPosition={setWalkStartPosition}
+                onWalkStart={() => setMode('walk')}
                 visible={view !== 'plan'}
                 grid={grid}
                 displaySettings={displaySettings}
@@ -2078,30 +2102,47 @@ function App() {
                 <div className="segmented">
                   <button
                     className={mode === 'orbit' ? 'active' : ''}
+                    aria-pressed={mode === 'orbit'}
                     onClick={() => setMode('orbit')}
                   >
                     <Icon name="cube" size={16} />
                     俯瞰
                   </button>
                   <button
-                    className={mode === 'walk' ? 'active' : ''}
-                    onClick={() => {
-                      setMode('walk');
-                      setView((v) => (v === 'plan' ? 'split' : v));
-                    }}
+                    className={mode !== 'orbit' ? 'active' : ''}
+                    aria-pressed={mode !== 'orbit'}
+                    onClick={chooseWalkStart}
                   >
                     <Icon name="walk" size={16} />
                     歩く
                   </button>
                 </div>
+                {mode === 'walk' && (
+                  <button
+                    className="walk-adjust-button"
+                    aria-pressed={walkAdjusting}
+                    onClick={toggleWalkAdjustment}
+                  >
+                    {walkAdjusting ? '展示調整を終了' : '展示調整'}
+                  </button>
+                )}
                 <button className="vr-button" onClick={() => scene.current?.enterVR()}>
                   <Icon name="vr" size={18} />
                   VR <span>1:1</span>
                 </button>
               </div>
+              {mode === 'walk-start' && (
+                <div className="walk-hint" role="status">
+                  {walkStartPosition
+                    ? 'ポインタで向きを合わせ、もう一度クリックして歩行を開始 · Esc で中止'
+                    : '歩き始める床の位置をクリック · Esc で中止'}
+                </div>
+              )}
               {mode === 'walk' && (
                 <div className="walk-hint">
-                  WASD 移動 · ドラッグで視線 · 矢印で旋回 · Esc で俯瞰
+                  {walkAdjusting
+                    ? '作品・可動壁・オブジェクトをドラッグで移動 · 空いている場所をドラッグで視線を変更'
+                    : 'WASD 移動 · ドラッグで視線 · 矢印で旋回 · Esc で俯瞰'}
                 </div>
               )}
               {view === 'three' && (
@@ -2127,11 +2168,13 @@ function App() {
                   />
                 </div>
               )}
-              <div className="viewport-help">
-                {mode === 'orbit'
-                  ? 'ドラッグで回転 · ホイールで拡縮 · 右ドラッグで平行移動'
-                  : '歩行速度 1.3 m/s · 壁・柱との衝突判定あり'}
-              </div>
+              {mode !== 'walk-start' && (
+                <div className="viewport-help">
+                  {mode === 'orbit'
+                    ? 'ドラッグで回転 · ホイールで拡縮 · 右ドラッグで平行移動'
+                    : '歩行速度 1.3 m/s · 壁・柱との衝突判定あり'}
+                </div>
+              )}
             </section>
             <section
               className="plan-panel"
@@ -2793,8 +2836,11 @@ function App() {
                 throw new Error('画像を割り当てる配置が見つかりません');
               for (const p of l.placements) {
                 if (!Object.hasOwn(images, p.id)) continue;
-                if (images[p.id] === undefined) delete p.image;
-                else p.image = images[p.id];
+                const { image, imageMargins } = images[p.id];
+                if (image === undefined) delete p.image;
+                else p.image = image;
+                if (imageMargins === undefined) delete p.imageMargins;
+                else p.imageMargins = imageMargins;
               }
             });
             setModal(null);
@@ -3205,17 +3251,20 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
     [error, setError] = useState('');
   const [imageEdit, setImageEdit] = useState(null);
   const [crop, setCrop] = useState(FULL_IMAGE);
+  const [margins, setMargins] = useState(draft.imageMargins);
   const [imageReady, setImageReady] = useState(false);
   const [imageError, setImageError] = useState('');
   const input = useRef();
   const saving = useRef(false);
   const edit = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
   const objectURL = imageEdit?.file ? imageEdit.src : '';
+  const marginProblem = imageMarginsProblem(imageEdit ? margins : draft.imageMargins, draft);
   useEffect(() => {
     if (objectURL) return () => URL.revokeObjectURL(objectURL);
   }, [objectURL]);
 
   function editImage(source) {
+    if (!imageEdit || !source) setMargins(draft.imageMargins);
     setImageEdit(source);
     setCrop(FULL_IMAGE);
     setImageReady(false);
@@ -3233,13 +3282,14 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
   }
 
   async function saveArtwork() {
-    if (saving.current || (imageEdit && (!imageReady || !cropReady(crop)))) return;
+    if (saving.current || marginProblem || (imageEdit && (!imageReady || !cropReady(crop)))) return;
     const title = draft.title.trim();
     if (!title) {
       setError('作品名を入力してください');
       return;
     }
     const prepared = { ...draft, title };
+    if (imageEdit && margins !== undefined) prepared.imageMargins = margins;
     const wholeImage = Object.keys(FULL_IMAGE).every((edge) => crop[edge] === FULL_IMAGE[edge]);
     if (!imageEdit || (!imageEdit.file && wholeImage)) {
       onSave(prepared);
@@ -3276,6 +3326,9 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
               src={imageEdit.src}
               crop={crop}
               onChange={setCrop}
+              dimensions={draft}
+              margins={margins}
+              onMarginsChange={setMargins}
               previewLabel="保存プレビュー"
               previewAlt="作品画像プレビュー"
               onImageLoad={() => {
@@ -3476,6 +3529,11 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
             {error}
           </p>
         )}
+        {!imageEdit && marginProblem && (
+          <p className="form-error" role="alert">
+            {marginProblem}
+          </p>
+        )}
       </fieldset>
       <div className="modal-footer">
         {art ? (
@@ -3491,7 +3549,11 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
         )}
         <Button
           className="primary"
-          disabled={busy || Boolean(imageEdit && (!imageReady || !cropReady(crop)))}
+          disabled={
+            busy ||
+            Boolean(marginProblem) ||
+            Boolean(imageEdit && (!imageReady || !cropReady(crop)))
+          }
           onClick={saveArtwork}
         >
           {' '}

@@ -93,6 +93,10 @@ export const Scene = forwardRef(function Scene(
     selected,
     compare,
     mode,
+    walkStartPosition,
+    walkAdjusting,
+    onWalkStartPosition,
+    onWalkStart,
     visible,
     grid,
     displaySettings,
@@ -148,6 +152,10 @@ export const Scene = forwardRef(function Scene(
     selected,
     compare,
     mode,
+    walkStartPosition,
+    walkAdjusting,
+    onWalkStartPosition,
+    onWalkStart,
     visible,
     grid,
     displaySettings,
@@ -577,6 +585,34 @@ export const Scene = forwardRef(function Scene(
     gridHelper.material.transparent = true;
     gridHelper.material.opacity = 0.3;
     scene.add(gridHelper);
+    const walkMarker = new THREE.Group();
+    const walkSector = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: '#167fc4',
+        opacity: 0.44,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    const walkOrigin = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.2, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#167fc4',
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    walkSector.renderOrder = 5;
+    walkOrigin.renderOrder = 6;
+    walkSector.rotation.x = walkOrigin.rotation.x = -Math.PI / 2;
+    walkMarker.visible = false;
+    walkMarker.add(walkSector, walkOrigin);
+    scene.add(walkMarker);
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const artworkTextures = createArtworkTextures(renderer, invalidate);
     const ray = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -709,14 +745,14 @@ export const Scene = forwardRef(function Scene(
         controls.update();
         invalidate();
       },
-      startWalk(side) {
+      startWalk(side, pose) {
         const b = current.current.project.building;
         rig.position.set(0, 0, 0);
-        camera.position.copy(e.spawn());
         if (side === 'north') camera.position.set(m(b.mainWidth) / 2, 0, 1.8);
-        if (side === 'south') camera.position.set(m(b.mainWidth) / 2, 0, m(b.length) - 1.8);
+        else if (side === 'south') camera.position.set(m(b.mainWidth) / 2, 0, m(b.length) - 1.8);
+        else camera.position.copy(pose?.position || e.spawn());
         camera.position.y = m(current.current.eye);
-        yaw = side === 'north' ? Math.PI : 0;
+        yaw = side === 'north' ? Math.PI : (pose?.yaw ?? 0);
         pitch = 0;
         camera.rotation.set(0, 0, 0);
         renderer.domElement.focus();
@@ -793,6 +829,9 @@ export const Scene = forwardRef(function Scene(
       renderer.setSize(r.width, r.height);
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
+      const halfFov = Math.atan(camera.aspect * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      walkSector.geometry.dispose();
+      walkSector.geometry = new THREE.CircleGeometry(2.4, 48, Math.PI / 2 - halfFov, halfFov * 2);
       invalidate();
     });
     resize.observe(host.current);
@@ -804,6 +843,45 @@ export const Scene = forwardRef(function Scene(
       );
       camera.updateWorldMatrix(true, false);
       ray.setFromCamera(pointer, camera);
+    }
+    function aimWalk(ev, start) {
+      cast(ev);
+      const target = ray.ray.intersectPlane(floorPlane, new THREE.Vector3());
+      const direction = target ? target.sub(start) : ray.ray.direction;
+      if (Math.hypot(direction.x, direction.z) > 0.01)
+        walkMarker.rotation.y = Math.atan2(-direction.x, -direction.z);
+      invalidate();
+    }
+    function chooseWalkPosition(ev) {
+      const c = current.current;
+      const { project, walkStartPosition: start } = c;
+      const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
+      cast(ev);
+      const point = start || ray.ray.intersectPlane(floorPlane, new THREE.Vector3());
+      if (
+        !point ||
+        !isWalkable(
+          point.x * 1000,
+          point.z * 1000,
+          project.building,
+          layout.partitions,
+          project.rails,
+        )
+      ) {
+        c.onWalkStartPosition(null);
+        c.onNotice('壁や柱から離れた、歩ける床をクリックしてください');
+        return;
+      }
+      if (start) {
+        aimWalk(ev, start);
+        e.requestedWalk = { position: start, yaw: walkMarker.rotation.y };
+        c.onWalkStart();
+      } else {
+        const direction = camera.getWorldDirection(new THREE.Vector3());
+        walkMarker.rotation.y = Math.atan2(-direction.x, -direction.z);
+        c.onNotice('');
+        c.onWalkStartPosition(point);
+      }
     }
     function pointerPreview(ev) {
       const c = current.current;
@@ -962,6 +1040,7 @@ export const Scene = forwardRef(function Scene(
     controls.addEventListener('change', cameraChange);
     function pickObject(ev, select = false) {
       const c = current.current;
+      if (c.mode === 'walk-start' || (c.mode === 'walk' && !c.walkAdjusting)) return null;
       cast(ev);
       world.updateMatrixWorld(true);
       ceiling.updateMatrixWorld(true);
@@ -969,7 +1048,7 @@ export const Scene = forwardRef(function Scene(
       const target = pickSceneObject(
         ray.intersectObjects([world, ceiling], true),
         ray.intersectObject(artGroup, true),
-        { select, walk: c.mode === 'walk' },
+        { select },
       );
       if (target?.type === 'artwork') return target;
       const labelId = artworkOverlayPreview.pick(ev.clientX, ev.clientY);
@@ -995,6 +1074,34 @@ export const Scene = forwardRef(function Scene(
       renderer.domElement.setPointerCapture(ev.pointerId);
       ev.stopImmediatePropagation();
     }
+    function startLooking(ev) {
+      look = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, started: false };
+      renderer.domElement.setPointerCapture(ev.pointerId);
+      renderer.domElement.focus();
+      ev.stopImmediatePropagation();
+    }
+    function groundDragProjection(point, partition = false) {
+      const shallow = Math.abs(ray.ray.direction.y) < 0.1;
+      const depthDirection =
+        current.current.mode === 'walk' && ray.ray.direction.y >= -0.1
+          ? camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize()
+          : null;
+      const normal =
+        depthDirection ||
+        (partition && shallow
+          ? camera.getWorldDirection(new THREE.Vector3())
+          : new THREE.Vector3(0, 1, 0));
+      return {
+        plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point),
+        depthDirection,
+      };
+    }
+    function groundDragOffset(point, { start, depthDirection }) {
+      const offset = point.sub(start);
+      // Near eye level, use vertical pointer motion to move across the floor in depth.
+      if (depthDirection) offset.addScaledVector(depthDirection, offset.y);
+      return offset;
+    }
     function down(ev) {
       if (ev.button === 2 && pickObject(ev)) {
         ev.stopImmediatePropagation();
@@ -1003,6 +1110,13 @@ export const Scene = forwardRef(function Scene(
       }
       if (ev.button !== 0 || !ev.isPrimary || drag || look || planeHandlePointer !== null) return;
       const c = current.current;
+      if (c.mode === 'walk-start') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        renderer.domElement.focus();
+        chooseWalkPosition(ev);
+        return;
+      }
       if (c.placingPartition) {
         ev.stopImmediatePropagation();
         ev.preventDefault();
@@ -1054,13 +1168,15 @@ export const Scene = forwardRef(function Scene(
         else if (preview?.message) c.onNotice(preview.message);
         return;
       }
-      if (c.mode === 'walk') {
-        look = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, started: false };
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        renderer.domElement.focus();
+      if (c.mode === 'walk' && !c.walkAdjusting) {
+        startLooking(ev);
         return;
       }
       const target = pickObject(ev, true);
+      if (!target && c.mode === 'walk') {
+        startLooking(ev);
+        return;
+      }
       const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId);
       if (
         target?.type === 'scene-object' ||
@@ -1074,15 +1190,14 @@ export const Scene = forwardRef(function Scene(
         if (!object) return;
         (sceneObject ? c.onSelectSceneObject : c.onSelectSteelFrame)?.(object.id);
         ev.stopImmediatePropagation();
-        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -target.hit.point.y);
-        const start = new THREE.Vector3();
-        if (ray.ray.intersectPlane(plane, start))
+        const projection = groundDragProjection(target.hit.point);
+        if (ray.ray.intersectsPlane(projection.plane))
           startDrag(ev, {
             type: sceneObject ? 'scene-object' : 'steel',
             id: object.id,
             p: object,
-            plane,
-            start,
+            ...projection,
+            start: target.hit.point,
             next: object,
             supportedScreens:
               sceneObject && object.kind === 'box'
@@ -1146,23 +1261,22 @@ export const Scene = forwardRef(function Scene(
           return;
         }
         const { point } = target.hit;
-        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-          Math.abs(ray.ray.direction.y) < 0.1
-            ? camera.getWorldDirection(new THREE.Vector3())
-            : new THREE.Vector3(0, 1, 0),
-          point,
-        );
         startDrag(ev, {
           type: 'partition',
           id: p.id,
           p,
-          plane,
+          ...groundDragProjection(point, true),
           start: point,
           startClient: { x: ev.clientX, y: ev.clientY },
         });
       }
     }
     function move(ev) {
+      if (current.current.mode === 'walk-start') {
+        const start = current.current.walkStartPosition;
+        if (start) aimWalk(ev, start);
+        return;
+      }
       const activePointer = drag?.pointerId ?? look?.pointerId ?? planeHandlePointer;
       if (activePointer !== null) {
         if (ev.pointerId !== activePointer) return;
@@ -1239,11 +1353,12 @@ export const Scene = forwardRef(function Scene(
       if (!ray.ray.intersectPlane(drag.plane, point)) return;
       if (drag.type === 'steel' || drag.type === 'scene-object') {
         const c = current.current,
-          step = ev.altKey ? 1 : 10;
+          step = ev.altKey ? 1 : 10,
+          offset = groundDragOffset(point, drag);
         const next = {
           ...drag.p,
-          x: Math.round((drag.p.x + (point.x - drag.start.x) * 1000) / step) * step,
-          z: Math.round((drag.p.z + (point.z - drag.start.z) * 1000) / step) * step,
+          x: Math.round((drag.p.x + offset.x * 1000) / step) * step,
+          z: Math.round((drag.p.z + offset.z * 1000) / step) * step,
         };
         try {
           if (drag.type === 'scene-object') validateSceneObject(next);
@@ -1299,16 +1414,15 @@ export const Scene = forwardRef(function Scene(
       const inside = Math.abs(pointer.x) <= 1 && Math.abs(pointer.y) <= 1;
       const point = inside && ray.ray.intersectPlane(d.plane, new THREE.Vector3());
       const origin = partitionGeometry(d.p, c.project.rails);
-      const candidate = point
-        ? { x: origin.x + (point.x - d.start.x) * 1000, z: origin.z + (point.z - d.start.z) * 1000 }
-        : null;
+      const offset = point && groundDragOffset(point, d);
+      const candidate = offset && { x: origin.x + offset.x * 1000, z: origin.z + offset.z * 1000 };
       const tolerance =
         (32 *
           d.start.distanceTo(camera.position) *
           Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) *
           1000) /
         renderer.domElement.clientHeight;
-      const floorRail = inside && floorRailAtPointer(8);
+      const floorRail = inside && !d.depthDirection && floorRailAtPointer(8);
       const result = previewPartitionMove(c.project, d.p, floorRail || candidate, tolerance, {
         fine: ev.altKey,
       });
@@ -1325,18 +1439,12 @@ export const Scene = forwardRef(function Scene(
       }
       const pointerId = drag?.pointerId ?? look?.pointerId;
       if (pointerId === undefined || (ev && ev.pointerId !== pointerId)) return;
-      const click = look && !look.started && ev?.type === 'pointerup';
       look = null;
       const d = drag;
       if (d?.type === 'artwork' && d.started && ev?.type === 'pointerup') pointerPreview(ev);
       drag = null;
       if (renderer.domElement.hasPointerCapture(pointerId))
         renderer.domElement.releasePointerCapture(pointerId);
-      if (click) {
-        const target = pickObject(ev, true);
-        if (target?.type === 'artwork')
-          current.current.onSelect(target.id, ev.shiftKey || ev.ctrlKey || ev.metaKey);
-      }
       if (d) {
         artworkOverlayPreview.invalidate();
         invalidate();
@@ -1503,7 +1611,11 @@ export const Scene = forwardRef(function Scene(
       if (e.xrStarting && !renderer.xr.isPresenting) return;
       const c = current.current;
       const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId);
-      const walking = c.mode === 'walk' && walkKeys.some((key) => keys.has(key));
+      const walking = c.mode === 'walk' && !drag && walkKeys.some((key) => keys.has(key));
+      walkMarker.visible =
+        c.mode === 'walk-start' && !!c.walkStartPosition && !renderer.xr.isPresenting;
+      if (walkMarker.visible)
+        walkMarker.position.set(c.walkStartPosition.x, 0.014, c.walkStartPosition.z);
       // Preserve the real mm offsets while improving distant depth resolution.
       // Keep a close clip plane for walk/VR; orbit inspection uses its distance.
       const near =
@@ -1523,17 +1635,18 @@ export const Scene = forwardRef(function Scene(
       }
       ceiling.visible = true;
       const roof = ceiling.children[0];
+      const roofCutaway =
+        !renderer.xr.isPresenting &&
+        (c.mode === 'walk-start' || (c.mode === 'orbit' && c.cutawayRoof));
       if (roof) {
-        const showRoof = c.mode === 'walk' || renderer.xr.isPresenting || !c.cutawayRoof;
+        const showRoof = !roofCutaway;
         if (roof.material.colorWrite !== showRoof) artworkOverlayPreview.invalidate();
         roof.material.colorWrite = showRoof;
         roof.material.depthWrite = roof.material.colorWrite;
       }
       if (host.current) {
         host.current.dataset.roofOccludes = 'true';
-        host.current.dataset.roofCutaway = String(
-          c.mode !== 'walk' && !renderer.xr.isPresenting && c.cutawayRoof,
-        );
+        host.current.dataset.roofCutaway = String(roofCutaway);
       }
       gridHelper.visible = c.grid && c.mode !== 'walk' && !renderer.xr.isPresenting;
       floorLines.visible = c.showRails || !!c.partitionPreview?.moving;
@@ -1638,13 +1751,14 @@ export const Scene = forwardRef(function Scene(
         teleportMarker.visible = false;
         ceiling.visible = true;
         if (c.mode === 'walk') {
-          if (!walkMode || e.requestedWindow) {
-            e.startWalk(e.requestedWindow);
+          if (!walkMode || e.requestedWindow || e.requestedWalk) {
+            e.startWalk(e.requestedWindow, e.requestedWalk);
             e.requestedWindow = null;
+            e.requestedWalk = null;
           }
           controls.enabled = false;
-          if (keys.has('ArrowLeft')) yaw += dt * 1.3;
-          if (keys.has('ArrowRight')) yaw -= dt * 1.3;
+          if (!drag && keys.has('ArrowLeft')) yaw += dt * 1.3;
+          if (!drag && keys.has('ArrowRight')) yaw -= dt * 1.3;
           camera.rotation.set(pitch, yaw, 0, 'YXZ');
           camera.position.y = m(c.eye);
           const forward =
@@ -1656,6 +1770,7 @@ export const Scene = forwardRef(function Scene(
           const dx = ((-Math.sin(yaw) * forward + Math.cos(yaw) * right) * speed) / denom,
             dz = ((-Math.cos(yaw) * forward - Math.sin(yaw) * right) * speed) / denom;
           if (
+            !drag &&
             dx &&
             isWalkable(
               (camera.position.x + dx) * 1000,
@@ -1667,6 +1782,7 @@ export const Scene = forwardRef(function Scene(
           )
             camera.position.x += dx;
           if (
+            !drag &&
             dz &&
             isWalkable(
               camera.position.x * 1000,
@@ -1745,7 +1861,17 @@ export const Scene = forwardRef(function Scene(
   }, []);
   useEffect(() => {
     engine.current?.cancelObjectDrag();
-  }, [project.activeLayoutId, mode, placingArtworkId, placingPartition, steelLineTool?.phase]);
+  }, [
+    project.activeLayoutId,
+    mode,
+    walkAdjusting,
+    placingArtworkId,
+    placingPartition,
+    steelLineTool?.phase,
+  ]);
+  useEffect(() => {
+    engine.current?.invalidate();
+  }, [walkStartPosition]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2250,13 +2376,14 @@ export const Scene = forwardRef(function Scene(
     if (!e) return;
     e.refreshSteelPreview?.();
     const placingPlane = steelLineTool?.phase === 'plane';
-    e.renderer.domElement.style.cursor = placingPartition
-      ? 'crosshair'
-      : steelLineTool
-        ? placingPlane
-          ? 'move'
-          : 'crosshair'
-        : '';
+    e.renderer.domElement.style.cursor =
+      placingPartition || mode === 'walk-start'
+        ? 'crosshair'
+        : steelLineTool
+          ? placingPlane
+            ? 'move'
+            : 'crosshair'
+          : '';
     e.controls.mouseButtons.RIGHT = steelLineTool ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
     if (steelLineTool?.phase !== 'draw') e.lastSteelPointer = null;
     if (!placingPartition) e.lastPartitionPointer = null;
@@ -2292,7 +2419,7 @@ export const Scene = forwardRef(function Scene(
     host.current.dataset.steelWorkplaneCenter = steelLineTool
       ? steelPlaneCenter(steelLineTool).join(',')
       : '';
-  }, [steelLineTool, placingPartition, geometryKey]);
+  }, [steelLineTool, placingPartition, geometryKey, mode]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2456,14 +2583,30 @@ export const Scene = forwardRef(function Scene(
     const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
     const used = new Set();
     function textureFor(placement, art) {
-      const texture = e.artworkTextures.get(placementImage(placement, art));
+      const texture = e.artworkTextures.get(
+        placementImage(placement, art),
+        art,
+        placement?.imageMargins ?? art.imageMargins,
+      );
       if (texture) used.add(texture);
       return texture;
+    }
+    function sizeImageFace(image, art, texture) {
+      const { width, height } = image.geometry.parameters;
+      const fullFace = texture?.userData.hasImageMargins;
+      image.scale.set(
+        fullFace ? m(art.width) / width : 1,
+        fullFace ? m(art.height) / height : 1,
+        1,
+      );
+      image.position.z = m(art.depth / 2) + (fullFace ? 0.0001 : 0);
     }
     for (const placement of layout.placements) {
       const surface = e.artworkSurfaces.get(placement.id);
       if (!surface) continue;
-      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      const art = artworkById.get(placement.artworkId);
+      const texture = textureFor(placement, art);
+      sizeImageFace(surface.image, art, texture);
       const color = texture ? '#ffffff' : '#eee9de';
       setArtworkTexture(surface.material, texture);
       surface.material.color.set(color);
@@ -2475,7 +2618,9 @@ export const Scene = forwardRef(function Scene(
     for (const placement of compare?.placements || []) {
       const image = e.comparisonArtworkImages.get(placement.id);
       if (!image) continue;
-      const texture = textureFor(placement, artworkById.get(placement.artworkId));
+      const art = artworkById.get(placement.artworkId);
+      const texture = textureFor(placement, art);
+      sizeImageFace(image, art, texture);
       setArtworkTexture(image.material, texture);
       image.visible = !!texture;
     }

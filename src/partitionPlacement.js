@@ -1,6 +1,12 @@
 import { clamp, fitPartition, partitionGeometry, railGeometry, walls } from './domain.js';
 import { movedSurfaceOverlap, unsupportedBridgedPlacements } from './artworkPlacement.js';
 
+export const DEFAULT_PARTITION_DIMENSIONS = Object.freeze({
+  width: 2700,
+  height: 5000,
+  thickness: 200,
+});
+
 const SNAP_DISTANCE = 200;
 const activePartitions = (project) =>
   project.layouts.find((layout) => layout.id === project.activeLayoutId).partitions;
@@ -132,9 +138,7 @@ export function previewPartition(project, candidate, fine = false) {
     name: '可動壁プレビュー',
     railId: candidate.railId,
     s: Math.round(candidate.s / step) * step,
-    width: 3000,
-    height: 5000,
-    thickness: 200,
+    ...DEFAULT_PARTITION_DIMENSIONS,
   };
   return fitPartitionPreview(project, partition);
 }

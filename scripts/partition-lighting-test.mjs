@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs/promises';
-import { addPartitionOnPlan } from './placement-test-helpers.mjs';
+import { DEFAULT_BUILDING } from '../src/domain.js';
+import { addPartitionOnPlan, startWalking } from './placement-test-helpers.mjs';
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
@@ -55,7 +56,7 @@ async function sample() {
 }
 await fs.mkdir('test-results', { recursive: true });
 try {
-  await page.goto('http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
+  await page.goto(process.env.APP_URL || 'http://127.0.0.1:5173/', { waitUntil: 'networkidle' });
   await toggle().waitFor();
   await settle();
   assert(await toggle().isChecked(), 'floor line default');
@@ -101,13 +102,18 @@ try {
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
   await addPartitionOnPlan(page, 'rail-south-cross');
   await placement();
-  await page.getByRole('button', { name: '歩く', exact: true }).click();
+  await startWalking(
+    page,
+    DEFAULT_BUILDING,
+    [DEFAULT_BUILDING.mainWidth / 2, DEFAULT_BUILDING.length - 8282],
+    [DEFAULT_BUILDING.mainWidth / 2, DEFAULT_BUILDING.length - 13000],
+  );
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await settle();
-  await page.locator('canvas').focus();
-  await page.keyboard.down('KeyS');
-  await page.waitForTimeout(950);
-  await page.keyboard.up('KeyS');
+  await page.waitForFunction(() => {
+    const z = Number(document.querySelector('.mini-map svg')?.dataset.cameraZ);
+    return z > 37350 && z < 37520;
+  });
   const bounds = await page.locator('canvas').boundingBox(),
     x = bounds.x + bounds.width / 2,
     y = bounds.y + 70;

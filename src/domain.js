@@ -7,6 +7,7 @@ import { validateSteelLineMembranes } from './steelLineFaces.js';
 import { DEFAULT_LABELS, validateLabels } from './artworkLabels.js';
 import { DEFAULT_DISPLAY_SETTINGS, validateDisplaySettings } from './displaySettings.js';
 import { DEFAULT_STEEL_LINE_SETTINGS, validateSteelLineSettings } from './steelLinePlacement.js';
+import { imageMarginsProblem } from './imageMargins.js';
 import {
   connectedPartitionFaces,
   fitWallArea,
@@ -568,6 +569,8 @@ export function validateProject(d) {
     )
       throw new Error('作品データまたは画像形式が不正です');
     validateArtworkMetadata(a);
+    const marginProblem = imageMarginsProblem(a.imageMargins, a);
+    if (marginProblem) throw new Error(marginProblem);
     // SVG is generated only for built-in samples; prevent active SVG in imported files.
     if (
       a.image.startsWith('data:image/svg') &&
@@ -615,10 +618,12 @@ export function validateProject(d) {
         .filter((w) => w.hangable)
         .map((w) => w.id),
     );
-    for (const p of l.placements)
+    for (const p of l.placements) {
+      const art = d.artworks.find((a) => a.id === p.artworkId);
       if (
         typeof p.id !== 'string' ||
-        !d.artworks.some((a) => a.id === p.artworkId && !placementProblem(a)) ||
+        !art ||
+        placementProblem(art) ||
         !hangableWallIds.has(p.wallId) ||
         !Number.isInteger(p.s) ||
         !Number.isInteger(p.bottom) ||
@@ -630,6 +635,9 @@ export function validateProject(d) {
             !/^data:image\/(png|jpeg|webp);base64,/.test(p.image)))
       )
         throw new Error('配置データが不正です');
+      const marginProblem = imageMarginsProblem(p.imageMargins, art);
+      if (marginProblem) throw new Error(marginProblem);
+    }
   }
   validateSteelProject(d);
   validateSceneObjects(d);

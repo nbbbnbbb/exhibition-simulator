@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { createProject, positionOnWall, walls } from '../src/domain.js';
-import { pointOnPlan, waitProject } from './placement-test-helpers.mjs';
+import { pointOnPlan, startWalking, waitProject } from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
@@ -63,6 +63,7 @@ async function seeColor(color, centerOnly = false) {
         const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
         if (
           (color === 'magenta' && r > g + 30 && b > g + 30) ||
+          (color === 'red' && r > g + 45 && r > b + 45) ||
           (color === 'green' && g > r + 30 && g > b + 30) ||
           (color === 'cyan' && g > r + 30 && b > r + 30)
         )
@@ -208,13 +209,17 @@ try {
   assert.equal(await page.evaluate(() => window.artworkUploads[71]), 1);
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  const wallX = x - (0.95 * canvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
-  await page.mouse.move(wallX, y);
+  const placementCanvas = await page.getByTestId('three-canvas').boundingBox();
+  const wallX =
+    placementCanvas.x + placementCanvas.width / 2 -
+    (0.95 * placementCanvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
+  const wallY = placementCanvas.y + placementCanvas.height / 2;
+  await page.mouse.move(wallX, wallY);
   await page.waitForFunction(() => {
     const scene = document.querySelector('.scene-host').dataset;
     return scene.previewValid === 'true' && scene.previewWall === 'west';
   });
-  await page.mouse.click(wallX, y);
+  await page.mouse.click(wallX, wallY);
   await page.waitForFunction(
     () => document.querySelector('.scene-host').dataset.previewCount === '0',
   );
@@ -231,6 +236,33 @@ try {
     .last()
     .click({ force: true });
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  await seeColor('cyan', true);
+
+  await page.getByRole('button', { name: 'この配置の画像を割り当て', exact: true }).click();
+  await page.getByRole('button', { name: /の画像をトリミング$/ }).click();
+  const top = Math.round(newWork.height / 5);
+  const left = Math.round(newWork.width / 4);
+  await page.getByRole('spinbutton', { name: '上（mm）', exact: true }).fill(String(top));
+  await page.getByRole('spinbutton', { name: '左（mm）', exact: true }).fill(String(left));
+  await page.getByLabel('余白の色', { exact: true }).fill('#ff0000');
+  await page.getByRole('button', { name: 'この画像を適用', exact: true }).click();
+  await page.getByRole('button', { name: '画像の割り当てを保存', exact: true }).click();
+  const marginSaved = await waitProject(page, (saved) =>
+    saved.layouts[0].placements.some((placement) => placement.imageMargins?.left === left),
+  );
+  const framedPlacement = marginSaved.layouts[0].placements.find(
+    (placement) => placement.artworkId === newWork.id,
+  );
+  assert.deepEqual(framedPlacement.imageMargins, {
+    top,
+    right: 0,
+    bottom: 0,
+    left,
+    color: '#ff0000',
+    synced: false,
+  });
+  assert.equal(framedPlacement.image, undefined);
+  await seeColor('red');
   await seeColor('cyan', true);
 
   const walkProject = createProject();
@@ -255,7 +287,12 @@ try {
   });
   await waitProject(page, (saved) => saved.layouts[0].placements[0]?.id === pose.id);
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await page.getByRole('button', { name: '歩く', exact: true }).click();
+  await startWalking(
+    page,
+    building,
+    [building.mainWidth / 2, spawnZ],
+    [building.mainWidth / 2, spawnZ - 5000],
+  );
   await seeColor('magenta');
   const walkCanvas = await page.getByTestId('three-canvas').boundingBox();
   const camera = new PerspectiveCamera(50, walkCanvas.width / walkCanvas.height, 0.03, 250);
@@ -267,8 +304,10 @@ try {
   );
   const hitX = walkCanvas.x + ((point.x + 1) * walkCanvas.width) / 2;
   const hitY = walkCanvas.y + ((1 - point.y) * walkCanvas.height) / 2;
+  await page.getByRole('button', { name: '展示調整', exact: true }).click();
   await page.mouse.click(hitX, hitY);
   await page.getByRole('button', { name: '作品を正面から確認', exact: true }).waitFor();
+  await page.getByRole('button', { name: '展示調整を終了', exact: true }).click();
   await page.mouse.move(hitX, hitY);
   await page.mouse.down();
   const turn = Math.atan2(
