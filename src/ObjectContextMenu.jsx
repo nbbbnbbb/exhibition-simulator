@@ -31,14 +31,17 @@ export default function ObjectContextMenu({
       if (!root.current?.contains(event.target)) onClose();
     };
     const close = () => onClose();
+    const scroll = (event) => {
+      if (!root.current?.contains(event.target)) onClose();
+    };
     ownerWindow.addEventListener('pointerdown', outside, true);
     ownerWindow.addEventListener('resize', close);
-    ownerWindow.addEventListener('scroll', close, true);
+    ownerWindow.addEventListener('scroll', scroll, true);
     ownerWindow.addEventListener('blur', close);
     return () => {
       ownerWindow.removeEventListener('pointerdown', outside, true);
       ownerWindow.removeEventListener('resize', close);
-      ownerWindow.removeEventListener('scroll', close, true);
+      ownerWindow.removeEventListener('scroll', scroll, true);
       ownerWindow.removeEventListener('blur', close);
     };
   }, [onClose]);

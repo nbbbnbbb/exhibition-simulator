@@ -185,6 +185,10 @@ export function updateArtworkLabels(surfaces, textures, settings) {
         image.material = surface.overlay.material;
       } else {
         surface.card = makeArtworkLabelCard(label);
+        Object.assign(surface.card.userData, {
+          placementId: group.userData.placementId,
+          artworkLabel: true,
+        });
         group.add(surface.card);
       }
     }
