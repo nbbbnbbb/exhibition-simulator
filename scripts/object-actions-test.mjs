@@ -193,10 +193,10 @@ try {
   await page.getByRole('button', { name: 'やり直す', exact: true }).click();
   await waitProject(page, (p) => layout(p).placements.length === 6);
 
-  await page.getByRole('button', { name: '4点の画像を個別に割り当て', exact: true }).click();
+  await page.getByRole('button', { name: '5点の画像を個別に割り当て', exact: true }).click();
   const images = page.getByRole('dialog', { name: '作品ごとの画像を割り当て' });
   const files = images.locator('input[type=file]');
-  assert.equal(await files.count(), 4);
+  assert.equal(await files.count(), 5);
   for (const [index, color] of ['red', 'blue'].entries()) {
     const data = await page.evaluate((color) => {
       const canvas = document.createElement('canvas');

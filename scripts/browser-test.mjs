@@ -255,6 +255,8 @@ try {
   );
   // Project the wall centre through the actual overview camera, then drag its mesh.
   await page.getByRole('button', { name: '3D', exact: true }).click();
+  const beams = page.locator('.bottom-controls').getByRole('checkbox', { name: '梁', exact: true });
+  await beams.uncheck();
   await page.getByRole('button', { name: '全体を表示', exact: true }).click();
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -270,7 +272,7 @@ try {
   cam.updateMatrixWorld();
   const rail = json.rails.find((r) => r.id === 'rail-cross-3');
   const vertical = json.rails.find((r) => r.id === 'rail-centre');
-  const projected = new THREE.Vector3(4.5, 3.8, (rail.z1 + 100) / 1000).project(cam);
+  const projected = new THREE.Vector3(5, 2.5, (rail.z1 + 100) / 1000).project(cam);
   const target = new THREE.Vector3(vertical.x1 / 1000, 0, (rail.z1 + 3700) / 1000).project(cam);
   const px = cbox.x + ((projected.x + 1) / 2) * cbox.width,
     py = cbox.y + ((1 - projected.y) / 2) * cbox.height;
@@ -293,6 +295,7 @@ try {
   await page.waitForFunction(
     () => document.querySelector('[data-testid=partition-s]').value === '5000',
   );
+  await beams.check();
   await page.getByRole('button', { name: '並べる', exact: true }).click();
   const partId = await page.locator('.plan-partition').getAttribute('data-partition-id');
   // Place works on both sides; preserve their local coordinates when rotating the wall.
@@ -320,10 +323,17 @@ try {
     .selectOption('rail-centre');
   await partS.fill('5000');
   await partS.press('Tab');
-  assert(
-    (await page.locator(`.plan-art[data-partition-owner="${partId}"]`).count()) === 2,
-    'mounted works did not follow wall',
-  );
+  await waitProject(page, (project) => {
+    const active = project.layouts.find((layout) => layout.id === project.activeLayoutId);
+    const partition = active.partitions.find((part) => part.id === partId);
+    return (
+      partition?.railId === vertical.id &&
+      partition.s === 5000 &&
+      ['front', 'back'].every((face) =>
+        active.placements.some((placement) => placement.wallId === `partition:${partId}:${face}`),
+      )
+    );
+  });
   await page.getByRole('button', { name: '壁を複製', exact: true }).click();
   assert((await page.locator('.plan-partition').count()) === 2, 'partition clone missing');
   await page.getByRole('button', { name: '壁を削除', exact: true }).click();
