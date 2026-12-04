@@ -97,7 +97,7 @@ export const Scene = forwardRef(function Scene(
     selectedSceneObject,
     onSelectSceneObject,
     onSceneObjectMove,
-    selectedPartition,
+    selectedPartitions,
     selectedSteelFrame,
     onSelectSteelFrame,
     onSteelFrameMove,
@@ -151,7 +151,6 @@ export const Scene = forwardRef(function Scene(
     selectedSceneObject,
     onSelectSceneObject,
     onSceneObjectMove,
-    selectedPartition,
     selectedSteelFrame,
     onSelectSteelFrame,
     onSteelFrameMove,
@@ -209,7 +208,6 @@ export const Scene = forwardRef(function Scene(
   const labelKey = JSON.stringify(labelSettings);
   const geometryDependencies = [
     geometryKey,
-    selectedPartition,
     selectedSteelFrame,
     selectedSteelLineFace,
     selectedSceneObject,
@@ -491,6 +489,7 @@ export const Scene = forwardRef(function Scene(
     const ceiling = new THREE.Group();
     const artGroup = new THREE.Group();
     const artworkSurfaces = new Map();
+    const partitionMeshes = new Map();
     const artworkOverlayPreview = createArtworkOverlayPreview(
       host.current,
       camera,
@@ -599,6 +598,7 @@ export const Scene = forwardRef(function Scene(
       ceiling,
       artGroup,
       artworkSurfaces,
+      partitionMeshes,
       artworkLabelTextures: new Map(),
       artworkOverlayPreview,
       invalidate,
@@ -1119,7 +1119,12 @@ export const Scene = forwardRef(function Scene(
       } else if (target?.type === 'partition') {
         const p = layout.partitions.find((partition) => partition.id === target.id);
         if (!p) return;
-        c.onSelectPartition(p.id);
+        const multi = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+        c.onSelectPartition(p.id, multi);
+        if (multi) {
+          ev.stopImmediatePropagation();
+          return;
+        }
         const { point } = target.hit;
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
           Math.abs(ray.ray.direction.y) < 0.1
@@ -1233,7 +1238,7 @@ export const Scene = forwardRef(function Scene(
     function showPartitionAt(partition, invalid = false) {
       const { project } = current.current;
       const g = partitionGeometry(partition, project.rails);
-      const mesh = world.children.find((o) => o.userData.partitionId === partition.id);
+      const mesh = partitionMeshes.get(partition.id)?.mesh;
       if (mesh) {
         mesh.position.set(m(g.x), m(partition.height / 2), m(g.z));
         mesh.rotation.y = g.rotation;
@@ -1724,6 +1729,10 @@ export const Scene = forwardRef(function Scene(
     }
     e.renderer.shadowMap.needsUpdate = true;
     clear(e.world);
+    e.partitionMeshes.clear();
+    host.current.dataset.geometryBuilds = String(
+      Number(host.current.dataset.geometryBuilds || 0) + 1,
+    );
     clear(e.floorLines);
     clear(e.ceiling);
     e.artworkSurfaces.forEach(clearArtworkLabel);
@@ -1867,14 +1876,7 @@ export const Scene = forwardRef(function Scene(
       mesh.material.shadowSide = THREE.DoubleSide;
       mesh.castShadow = true;
       mesh.name = p.name;
-      if (selectedPartition === p.id) {
-        const outline = new THREE.LineSegments(
-          new THREE.EdgesGeometry(mesh.geometry),
-          new THREE.LineBasicMaterial({ color: '#b68241' }),
-        );
-        outline.userData.editorOnly = true;
-        mesh.add(outline);
-      }
+      e.partitionMeshes.set(p.id, { mesh, outline: null });
     }
     for (const p of compare?.partitions || []) {
       const g = partitionGeometry(p, project.rails);
@@ -2101,6 +2103,28 @@ export const Scene = forwardRef(function Scene(
     const compareWalls = compare ? walls(b, compare.partitions, project.rails) : [];
     compare?.placements.forEach((p) => artMesh(p, true, compareWalls));
   }, geometryDependencies);
+  useEffect(() => {
+    const e = engine.current;
+    if (!e) return;
+    const selection = new Set(selectedPartitions);
+    for (const [id, entry] of e.partitionMeshes) {
+      const { mesh, outline } = entry;
+      if (outline && !selection.has(id)) {
+        outline.removeFromParent();
+        outline.geometry.dispose();
+        outline.material.dispose();
+        entry.outline = null;
+      } else if (!outline && selection.has(id)) {
+        entry.outline = new THREE.LineSegments(
+          new THREE.EdgesGeometry(mesh.geometry),
+          new THREE.LineBasicMaterial({ color: '#b68241' }),
+        );
+        entry.outline.userData.editorOnly = true;
+        mesh.add(entry.outline);
+      }
+    }
+    e.invalidate();
+  }, [...geometryDependencies, selectedPartitions]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;

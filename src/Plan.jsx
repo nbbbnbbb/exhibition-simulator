@@ -21,7 +21,7 @@ export default function Plan({
   camera,
   showDimensions = true,
   mini = false,
-  selectedPartition,
+  selectedPartitions,
   onSelectPartition,
   onPartitionMove,
   selectedSteelFrame,
@@ -60,25 +60,29 @@ export default function Plan({
   const b = project.building,
     layout = project.layouts.find((l) => l.id === project.activeLayoutId);
   const movingPart = partitionPreview?.moving && partitionPreview.partition;
-  const displayParts = movingPart
-    ? layout.partitions.map((p) => (p.id === movingPart.id ? movingPart : p))
-    : layout.partitions;
-  const ws = walls(b, displayParts, project.rails);
+  const displayParts = useMemo(
+    () =>
+      movingPart
+        ? layout.partitions.map((p) => (p.id === movingPart.id ? movingPart : p))
+        : layout.partitions,
+    [movingPart, layout.partitions],
+  );
+  const ws = useMemo(() => walls(b, displayParts, project.rails), [b, displayParts, project.rails]);
   const x = b.mainWidth - b.overallWidth;
   const pad = mini ? 1300 : 3300;
   const sw = mini ? 150 : 70;
-  const steelPoints = [...(layout.steelFrames || []), ...(compare?.steelFrames || [])].flatMap(
-    (f) => frameGeometry(f, project).nodes,
-  );
-  const extentPoints = [
-    ...polygon(b).map(([x, z]) => [x, z]),
-    ...steelPoints.map(([x, , z]) => [x, z]),
-    ...[...(layout.sceneObjects || []), ...(compare?.sceneObjects || [])].flatMap(objectFootprint),
-  ];
-  const minX = Math.min(...extentPoints.map((p) => p[0])),
-    maxX = Math.max(...extentPoints.map((p) => p[0]));
-  const minZ = Math.min(...extentPoints.map((p) => p[1])),
-    maxZ = Math.max(...extentPoints.map((p) => p[1]));
+  const [minX, maxX, minZ, maxZ] = useMemo(() => {
+    const extentPoints = [
+      ...polygon(b),
+      ...[...layout.steelFrames, ...(compare?.steelFrames || [])].flatMap((frame) =>
+        frameGeometry(frame, project).nodes.map(([x, , z]) => [x, z]),
+      ),
+      ...[...layout.sceneObjects, ...(compare?.sceneObjects || [])].flatMap(objectFootprint),
+    ];
+    const xs = extentPoints.map(([x]) => x);
+    const zs = extentPoints.map(([, z]) => z);
+    return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  }, [project, compare]);
   const baseWidth = maxX - minX + 2 * pad,
     baseHeight = maxZ - minZ + 2 * pad,
     zoom = viewTransform?.zoom || 1;
@@ -241,8 +245,9 @@ export default function Plan({
   const downPart = (e, p) => {
     if (e.button !== 0 || !e.isPrimary || drag.current || steelDrag.current) return;
     e.stopPropagation();
-    onSelectPartition(p.id);
-    if (mini) return;
+    const multi = e.shiftKey || e.ctrlKey || e.metaKey;
+    onSelectPartition(p.id, multi);
+    if (mini || multi) return;
     drag.current = {
       pointerId: e.pointerId,
       element: e.currentTarget,
@@ -535,6 +540,7 @@ export default function Plan({
   };
   const part = (p, ghost = false, preview = false) => {
     const g = partitionGeometry(p, project.rails);
+    const partSelected = !ghost && !preview && selectedPartitions.includes(p.id);
     const invalidMove = !ghost && movingPart?.id === p.id && !partitionPreview.valid;
     const previewing = preview || invalidMove;
     const color = previewing
@@ -543,7 +549,7 @@ export default function Plan({
         : '#d14935'
       : ghost
         ? '#ab7cba'
-        : selectedPartition === p.id
+        : partSelected
           ? '#b68246'
           : '#697f5b';
     const coords = [
@@ -562,6 +568,7 @@ export default function Plan({
         key={(ghost ? 'g' : '') + p.id}
         className={preview ? 'plan-partition-preview' : ghost ? 'ghost-part' : 'plan-partition'}
         data-partition-id={ghost || preview ? undefined : p.id}
+        data-selected={partSelected || undefined}
         pointerEvents={ghost || preview ? 'none' : undefined}
         onPointerDown={ghost || preview ? undefined : (e) => downPart(e, p)}
         onContextMenu={
@@ -576,9 +583,7 @@ export default function Plan({
       >
         <polygon
           points={coords}
-          fill={
-            previewing ? color : ghost ? 'none' : selectedPartition === p.id ? '#cfa772' : '#e6e7db'
-          }
+          fill={previewing ? color : ghost ? 'none' : partSelected ? '#cfa772' : '#e6e7db'}
           fillOpacity={previewing ? 0.35 : undefined}
           stroke={color}
           strokeWidth={mini ? 100 : 65}

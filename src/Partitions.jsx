@@ -35,6 +35,7 @@ export function PartitionLibrary({
   rails,
   selected,
   onSelect,
+  onContextMenu,
   onAdd,
   placing,
   onCancel,
@@ -69,12 +70,17 @@ export function PartitionLibrary({
       <button className="rail-edit-link" onClick={onEditRails}>
         配置ラインの座標を編集 →
       </button>
+      {partitions.length > 1 && (
+        <p className="field-note">Shift・Ctrl・⌘を押しながらクリックで複数選択</p>
+      )}
       <div className="partition-cards">
         {partitions.map((p) => (
           <button
             key={p.id}
-            className={`partition-card ${p.id === selected ? 'selected' : ''}`}
-            onClick={() => onSelect(p.id)}
+            className={`partition-card ${selected.includes(p.id) ? 'selected' : ''}`}
+            aria-pressed={selected.includes(p.id)}
+            onClick={(e) => onSelect(p.id, e.shiftKey || e.ctrlKey || e.metaKey)}
+            onContextMenu={(e) => onContextMenu(e, 'partition', p.id)}
           >
             <div className="partition-symbol">
               <svg viewBox="0 0 130 65" aria-hidden="true">

@@ -173,7 +173,7 @@ function SilhouetteChoices({ value, onChange }) {
   );
 }
 
-export function SceneObjectLibrary({ objects, selected, onSelect, onAdd }) {
+export function SceneObjectLibrary({ objects, selected, onSelect, onContextMenu, onAdd }) {
   const [tab, setTab] = useState('shapes');
   const initial = (kind) => ({
     kind,
@@ -284,6 +284,7 @@ export function SceneObjectLibrary({ objects, selected, onSelect, onAdd }) {
             key={o.id}
             className={selected === o.id ? 'active' : ''}
             onClick={() => onSelect(o.id)}
+            onContextMenu={(e) => onContextMenu(e, 'scene-object', o.id)}
           >
             <span>{o.kind === 'silhouette' ? '人' : '◇'}</span>
             <span>

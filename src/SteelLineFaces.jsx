@@ -1,5 +1,12 @@
 import { Field } from './SteelFrames.jsx';
-export function SteelLineFaceList({ faces, membranes, selected, onSelect, onToggle }) {
+export function SteelLineFaceList({
+  faces,
+  membranes,
+  selected,
+  onSelect,
+  onContextMenu,
+  onToggle,
+}) {
   if (!faces.length)
     return (
       <p className="field-note">ラインを同じ平面で閉じると、膜を貼れる面が自動生成されます。</p>
@@ -11,6 +18,10 @@ export function SteelLineFaceList({ faces, membranes, selected, onSelect, onTogg
         <div
           className={`steel-line-face-row ${selected === face.id ? 'selected' : ''}`}
           key={face.id}
+          onContextMenu={(event) => {
+            if (membranes.some((membrane) => membrane.faceId === face.id))
+              onContextMenu(event, 'steel-line-face', face.id);
+          }}
         >
           <button onClick={() => onSelect(face.id)}>
             {face.name}

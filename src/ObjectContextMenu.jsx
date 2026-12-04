@@ -9,9 +9,12 @@ export default function ObjectContextMenu({
   steelLineFace,
   membraneFace,
   sceneObject,
+  partitionCount,
+  placementCount,
   onClose,
   onInfo,
   onDelete,
+  onDeleteAll,
   onDeleteMountedWall,
 }) {
   const root = useRef();
@@ -27,12 +30,19 @@ export default function ObjectContextMenu({
   }, [target]);
   useEffect(() => {
     const ownerWindow = root.current.ownerDocument.defaultView;
+    const anchor = target.anchor;
+    const anchorRect = anchor?.getBoundingClientRect();
     const outside = (event) => {
       if (!root.current?.contains(event.target)) onClose();
     };
     const close = () => onClose();
     const scroll = (event) => {
-      if (!root.current?.contains(event.target)) onClose();
+      if (root.current?.contains(event.target)) return;
+      if (anchor?.isConnected) {
+        const current = anchor.getBoundingClientRect();
+        if (current.x === anchorRect.x && current.y === anchorRect.y) return;
+      }
+      onClose();
     };
     ownerWindow.addEventListener('pointerdown', outside, true);
     ownerWindow.addEventListener('resize', close);
@@ -44,8 +54,9 @@ export default function ObjectContextMenu({
       ownerWindow.removeEventListener('scroll', scroll, true);
       ownerWindow.removeEventListener('blur', close);
     };
-  }, [onClose]);
+  }, [onClose, target]);
   const isMembrane = !!(membraneFace || steelLineFace);
+  const catalog = target.type === 'artwork-catalog';
   const isLine = steelFrame?.kind === 'line';
   const name =
     art?.title ||
@@ -70,9 +81,13 @@ export default function ObjectContextMenu({
   const deleteLabel = sceneObject
     ? '形状・人物の配置を削除'
     : art
-      ? '作品の配置を削除'
+      ? catalog && placementCount > 1
+        ? '全配置解除'
+        : '作品の配置を削除'
       : partition
-        ? '可動壁を削除'
+        ? partitionCount > 1
+          ? `選択した可動壁 ${partitionCount} 枚を削除`
+          : '可動壁を削除'
         : isMembrane
           ? 'この面の膜を削除'
           : isLine
@@ -114,6 +129,7 @@ export default function ObjectContextMenu({
             <span>
               {format(art.width)} × {format(art.height)} × {format(art.depth)} mm
             </span>
+            {catalog && <span>このプランに {placementCount} 点配置中</span>}
           </>
         ) : isMembrane ? (
           <span>{steelLineFace ? '輪郭のラインは残ります' : '鉄骨フレームは残ります'}</span>
@@ -131,9 +147,16 @@ export default function ObjectContextMenu({
           作品情報を表示
         </button>
       )}
-      <button role="menuitem" className="context-delete" onClick={onDelete}>
-        {deleteLabel}
-      </button>
+      {(!catalog || placementCount > 0) && (
+        <button role="menuitem" className="context-delete" onClick={onDelete}>
+          {deleteLabel}
+        </button>
+      )}
+      {onDeleteAll && (
+        <button role="menuitem" className="context-delete" onClick={onDeleteAll}>
+          全配置解除
+        </button>
+      )}
       {onDeleteMountedWall && (
         <button role="menuitem" className="context-delete" onClick={onDeleteMountedWall}>
           この作品が掛かっている可動壁を削除

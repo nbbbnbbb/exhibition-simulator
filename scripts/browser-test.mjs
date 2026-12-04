@@ -286,7 +286,6 @@ try {
   await page.getByRole('button', { name: '壁を複製', exact: true }).click();
   assert((await page.locator('.plan-partition').count()) === 2, 'partition clone missing');
   await page.getByRole('button', { name: '壁を削除', exact: true }).click();
-  await page.getByRole('button', { name: '可動壁を削除', exact: true }).click();
   await page.getByRole('button', { name: '元に戻す', exact: true }).click();
   await page.locator('.partition-card').first().click();
   assert((await page.locator('.plan-partition').count()) === 2, 'partition deletion undo missing');

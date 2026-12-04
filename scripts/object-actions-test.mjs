@@ -4,12 +4,16 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import * as THREE from 'three';
 import { createProject, walls, positionOnWall, partitionGeometry } from '../src/domain.js';
+import { newSceneObject } from '../src/sceneObjects.js';
+import { newSteelFrame } from '../src/steelFrames.js';
+import { newSteelLine } from '../src/steelLinePlacement.js';
+import { detectSteelLineFaces } from '../src/steelLineFaces.js';
 import { pointOnPlan, storedProject, waitProject } from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
   headless: true,
-  args: ['--enable-webgl', '--use-angle=swiftshader'],
+  args: ['--enable-webgl', `--use-angle=${process.env.PLAYWRIGHT_ANGLE || 'swiftshader'}`],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1080 } });
 page.setDefaultTimeout(45000);
@@ -291,8 +295,7 @@ try {
   await page.getByRole('button', { name: '平面', exact: true }).click();
   await pointOnPlan(page, 3300, seed.rails.find((r) => r.id === 'rail-cross-3').z1, true, 'right');
   await menu().getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
-  let confirm = page.getByRole('dialog', { name: '可動壁を削除しますか', exact: true });
-  await confirm.getByRole('button', { name: '可動壁を削除', exact: true }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
   saved = await waitProject(page, (p) => layout(p).partitions.length === 0);
   assert.equal(layout(saved).placements.length, 1);
   assert.deepEqual(saved.artworks, seed.artworks);
@@ -315,8 +318,7 @@ try {
   await waitForFrame();
   await at3D(overview, [g.x, 1500, g.z], 'right');
   await menu().getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
-  confirm = page.getByRole('dialog', { name: '可動壁を削除しますか', exact: true });
-  await confirm.getByRole('button', { name: '可動壁を削除', exact: true }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
   await waitProject(page, (p) => layout(p).partitions.length === 0);
   await undo();
   await waitProject(page, (p) => layout(p).partitions.length === 1);
@@ -364,15 +366,134 @@ try {
   const popupWall = popup.locator('[data-partition-id="part"]');
   await popupWall.click({ button: 'right' });
   await popup.getByRole('menuitem', { name: '可動壁を削除', exact: true }).click();
-  const popupConfirm = popup.getByRole('dialog', { name: '可動壁を削除しますか' });
-  await popupConfirm.getByRole('button', { name: '可動壁を削除', exact: true }).click();
+  assert.equal(await popup.getByRole('dialog').count(), 0);
   await waitProject(page, (p) => layout(p).partitions.length === 0);
   await popup.getByRole('button', { name: '元に戻す' }).click();
   await waitProject(page, (p) => layout(p).partitions[0]?.railId === vertical.id);
   await popup.close();
-  check(
-    'detached plan: right-click deletion opens confirmation in the same window, with working Undo',
+  check('detached plan: right-click deletion is immediate and Undo restores the wall');
+
+  const sidebarProject = structuredClone(seed);
+  sidebarProject.name = 'サイドタブの操作検証';
+  const sidebarLayout = layout(sidebarProject);
+  const second = {
+    ...sidebarLayout.partitions[0],
+    id: 'part-2',
+    name: '二枚目の可動壁',
+    railId: 'rail-cross-4',
+    s: 7200,
+  };
+  sidebarLayout.partitions.push(second);
+  sidebarLayout.placements.push({ ...sidebarLayout.placements[0], id: 'p-2', s: 8000 });
+  sidebarLayout.sceneObjects.push(newSceneObject('table', b, { name: '検証用の台' }, 'table'));
+  const corners = [
+    [2000, 1800, 10000],
+    [5000, 1800, 10000],
+    [5000, 1800, 12000],
+    [2000, 1800, 12000],
+  ];
+  const edges = corners.map((point, i) =>
+    newSteelLine(sidebarProject, point, corners[(i + 1) % corners.length], 'c65', `edge-${i}`),
   );
+  const face = detectSteelLineFaces(edges)[0];
+  sidebarLayout.steelFrames.push(newSteelFrame(sidebarProject, 'box', 'box'), ...edges);
+  sidebarLayout.steelLineMembranes.push({
+    faceId: face.id,
+    lineIds: face.lineIds,
+    color: '#edf4ef',
+    opacity: 0.35,
+  });
+  await page.locator('input[type=file][accept=".json"]').setInputFiles({
+    name: 'sidebar.ma.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sidebarProject)),
+  });
+  await waitProject(page, (p) => p.name === sidebarProject.name);
+
+  await page.getByRole('button', { name: /^可動壁 \d/ }).click();
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
+  await waitForFrame();
+  const geometryBuilds = () => page.locator('.scene-host').getAttribute('data-geometry-builds');
+  const before = await geometryBuilds();
+  const g2 = partitionGeometry(second, seed.rails);
+  await at3D(overview, [g.x, 2500, g.z], 'left');
+  await page.keyboard.down('Control');
+  await at3D(overview, [g2.x, 2500, g2.z], 'left');
+  await page.keyboard.up('Control');
+  await page.getByText('2枚の可動壁を選択中').waitFor();
+  assert.ok(Number(before) > 0);
+  assert.equal(await geometryBuilds(), before);
+  check('3D: additive wall selection updates without rebuilding scene geometry');
+
+  await page.getByRole('button', { name: '平面', exact: true }).click();
+  await pointOnPlan(page, g.x, g.z, true);
+  await page.keyboard.down('Shift');
+  await pointOnPlan(page, g2.x, g2.z, true);
+  await page.keyboard.up('Shift');
+  assert.equal(await page.locator('.plan-panel .plan-partition[data-selected="true"]').count(), 2);
+  const firstWall = page
+    .locator('.partition-card')
+    .filter({ hasText: seed.layouts[0].partitions[0].name });
+  await firstWall.click({ modifiers: ['Shift'] });
+  assert.equal(await page.locator('.partition-card[aria-pressed="true"]').count(), 1);
+  await firstWall.click({ modifiers: ['Shift'] });
+  await firstWall.click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '選択した可動壁 2 枚を削除' }).click();
+  saved = await waitProject(page, (p) => layout(p).partitions.length === 0);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(
+    layout(saved).placements.map((p) => p.id),
+    ['p-1', 'p-2'],
+  );
+  await undo();
+  await waitProject(
+    page,
+    (p) => layout(p).partitions.length === 2 && layout(p).placements.length === 3,
+  );
+  check(
+    'sidebar and plan: toggle selected walls, delete the selection immediately, Undo restores displays',
+  );
+
+  await page.getByRole('button', { name: /^作品 \d/ }).click();
+  await original().click();
+  const mountedArtwork = page.locator('.plan-panel .plan-art[data-placement-id="p-child"]');
+  await mountedArtwork.click({ modifiers: ['Shift'] });
+  await page.getByRole('button', { name: '全配置解除', exact: true }).click();
+  saved = await waitProject(page, (p) => layout(p).placements.length === 1);
+  assert.deepEqual(
+    layout(saved).placements.map((p) => p.id),
+    ['p-2'],
+  );
+  await undo();
+  await waitProject(page, (p) => layout(p).placements.length === 3);
+  await page
+    .locator('.art-card')
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    .click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '全配置解除', exact: true }).click();
+  saved = await waitProject(page, (p) => layout(p).placements.length === 1);
+  assert.equal(layout(saved).placements[0].id, 'p-child');
+  assert.deepEqual(saved.artworks, sidebarProject.artworks);
+  await undo();
+  await waitProject(page, (p) => layout(p).placements.length === 3);
+  check('artwork: remove selected placements together or remove every copy from the catalog card');
+
+  await page.getByRole('button', { name: /^形状・人 \d/ }).click();
+  await page
+    .locator('.scene-object-list button')
+    .filter({ hasText: '検証用の台' })
+    .click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '形状・人物の配置を削除' }).click();
+  await waitProject(page, (p) => layout(p).sceneObjects.length === 0);
+  await page.getByRole('button', { name: /^鉄骨 \d/ }).click();
+  await page.locator('.steel-line-face-row button').first().click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: 'この面の膜を削除' }).click();
+  saved = await waitProject(page, (p) => layout(p).steelLineMembranes.length === 0);
+  assert.equal(layout(saved).steelFrames.length, 5);
+  await page.locator('.steel-frame-card').first().click({ button: 'right' });
+  await menu().getByRole('menuitem', { name: '鉄骨フレームを削除' }).click();
+  await waitProject(page, (p) => layout(p).steelFrames.length === 4);
+  check('sidebar: remove a placed object, a membrane, and a steel frame');
   assert.deepEqual(errors, []);
   await fs.writeFile(`${output}/report.json`, JSON.stringify({ checks, errors }, null, 2));
 } catch (error) {
