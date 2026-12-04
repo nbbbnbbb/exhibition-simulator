@@ -7,10 +7,16 @@ import { pointOnPlan, waitProject } from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
-  args: ['--use-angle=swiftshader'],
+  args: [
+    `--use-angle=${process.env.PLAYWRIGHT_ANGLE || (process.platform === 'win32' ? 'd3d11' : 'swiftshader')}`,
+  ],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 const errors = [];
+page.on('console', (message) => {
+  if (message.type() === 'error' && message.text().includes('THREE.WebGLProgram'))
+    errors.push(message.text());
+});
 page.on('pageerror', (error) => errors.push(error.message));
 await page.addInitScript(() => {
   window.artworkUploads = {};
@@ -164,6 +170,21 @@ try {
     return scene.dataset.movingCount === '1' && scene.dataset.previewCount === '1';
   });
   await seeColor('green', true);
+  const expectedBottom = Number(
+    await page.locator('.scene-host').getAttribute('data-preview-bottom'),
+  );
+  await page.mouse.up();
+  assert.notEqual(expectedBottom, first.bottom);
+  const moved = await waitProject(
+    page,
+    (saved) =>
+      saved.layouts[0].placements.find((p) => p.id === first.id)?.bottom === expectedBottom,
+  );
+  assert.ok(moved.layouts[0].placements.find((p) => p.id === first.id).image);
+  await seeColor('green', true);
+  await page.mouse.move(x, y - 20);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 35, { steps: 4 });
   // Keep the original textured face visible until there is a wall for the preview.
   await page.mouse.move(canvas.x - 10, y, { steps: 6 });
   await page.waitForFunction(() => {
@@ -185,8 +206,34 @@ try {
   await seeColor('cyan');
   assert.equal(await page.evaluate(() => window.artworkUploads[71]), 1);
 
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  const wallX = x - (0.95 * canvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
+  await page.mouse.move(wallX, y);
+  await page.waitForFunction(() => {
+    const scene = document.querySelector('.scene-host').dataset;
+    return scene.previewValid === 'true' && scene.previewWall === 'west';
+  });
+  await page.mouse.click(wallX, y);
+  await page.waitForFunction(
+    () => document.querySelector('.scene-host').dataset.previewCount === '0',
+  );
+  await waitProject(page, (saved) =>
+    saved.layouts[0].placements.some((p) => p.artworkId === newWork.id),
+  );
+  await seeColor('cyan');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: '並べる', exact: true }).click();
+  await page
+    .locator('.plan-panel .plan-art')
+    .filter({ hasText: newWork.title })
+    .locator('line')
+    .last()
+    .click({ force: true });
+  await page.getByRole('button', { name: '作品を正面から確認', exact: true }).click();
+  await seeColor('cyan', true);
+
   const walkProject = createProject();
+  Object.assign(walkProject.artworkLabels, { enabled: true, position: 'overlay' });
   const walkArt = walkProject.artworks[0];
   Object.assign(walkArt, { image: magenta, width: 3600, height: 2500 });
   const { building, displaySettings } = walkProject;

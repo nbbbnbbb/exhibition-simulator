@@ -202,7 +202,7 @@ test('周辺建物・夜間・自然光OFFの直射ゼロを区別する', () =>
 test('3Dの平行光は太陽と同じ方角から届き、時差の変更でも影を再描画する', () => {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
-  const renderer = { shadowMap: {} };
+  const renderer = { shadowMap: {}, capabilities: { maxTextures: 16 } };
   const rig = new LightingRig(scene, renderer, b, rails);
   try {
     for (const l of [
@@ -226,5 +226,27 @@ test('3Dの平行光は太陽と同じ方角から届き、時差の変更でも
     assert.equal(renderer.shadowMap.needsUpdate, false);
   } finally {
     rig.dispose();
+  }
+});
+
+test('GPUのテクスチャ上限に合わせ、作品画像と重ね表示用の領域を確保する', () => {
+  for (const [maxTextures, expectedSpotShadows] of [
+    [16, 8],
+    [17, 9],
+    [32, 10],
+  ]) {
+    const rig = new LightingRig(
+      new THREE.Scene(),
+      { shadowMap: {}, capabilities: { maxTextures } },
+      b,
+      rails,
+    );
+    try {
+      assert.equal(rig.spots.filter((light) => light.castShadow).length, expectedSpotShadows);
+      assert.equal(rig.spots.length, 10);
+      assert.ok(rig.sun.castShadow && rig.skyShadows.every((light) => light.castShadow));
+    } finally {
+      rig.dispose();
+    }
   }
 });
