@@ -106,12 +106,13 @@ const preview = () =>
     count: Number(el.dataset.previewCount),
     moving: Number(el.dataset.movingCount),
   }));
-async function beginPlan(fromX, fromZ, toX, toZ) {
+async function beginPlan(fromX, fromZ, toX, toZ, count = 2) {
   await pointOnPlan(page, fromX, fromZ);
   await page.mouse.down();
   await pointOnPlan(page, toX, toZ);
   await page.waitForFunction(
-    () => document.querySelector('.scene-host').dataset.movingCount === '2',
+    (count) => Number(document.querySelector('.scene-host').dataset.movingCount) === count,
+    count,
   );
 }
 async function unchanged(expected = original) {
@@ -136,14 +137,15 @@ async function projectPoint(point, camera) {
   const p = new THREE.Vector3(point.x, point.y, point.z).project(camera);
   return { x: box.x + ((p.x + 1) * box.width) / 2, y: box.y + ((1 - p.y) * box.height) / 2 };
 }
-async function begin3D(from, to, camera) {
+async function begin3D(from, to, camera, count = 2) {
   const a = await projectPoint(from, camera),
     b = await projectPoint(to, camera);
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
   await page.mouse.move(b.x, b.y, { steps: 8 });
   await page.waitForFunction(
-    () => document.querySelector('.scene-host').dataset.movingCount === '2',
+    (count) => Number(document.querySelector('.scene-host').dataset.movingCount) === count,
+    count,
   );
 }
 async function northCamera() {
@@ -167,6 +169,8 @@ try {
   await waitProject(page, (p) => p.artworks.length >= 4);
   await put();
   await select();
+  const groupMove = page.getByRole('checkbox', { name: '全体を移動', exact: true });
+  assert.equal(await groupMove.isChecked(), true);
   await page.getByText('2点をまとめて移動', { exact: true }).waitFor();
   await page.keyboard.down('Shift');
   await beginPlan(100, 10000, 100, 13000);
@@ -189,7 +193,7 @@ try {
   );
   await page.getByRole('button', { name: 'やり直す', exact: true }).click();
   await waitPlacements((p) => p[0].s === 13000 && p[1].s === 15000);
-  checked('plan: visible group guidance, Shift-drag retains selection, previews, one-step undo/redo');
+  checked('plan: group move defaults to on, previews both works, and supports one-step undo/redo');
 
   await beginPlan(100, 13000, seed.building.mainWidth - 100, 24000);
   pending = await preview();
@@ -202,6 +206,37 @@ try {
   await page.reload({ waitUntil: 'networkidle' });
   await unchanged(crossWall);
   checked('plan: whole group transfers to another wall, preserves front-facing order and persists');
+
+  await put();
+  await select();
+  const opened = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '平面図を別ウィンドウで開く' }).click();
+  const popup = await opened;
+  const popupGroupMove = popup.getByRole('checkbox', { name: '全体を移動', exact: true });
+  assert.equal(await popupGroupMove.isChecked(), true);
+  await popupGroupMove.uncheck();
+  assert.equal(await groupMove.isChecked(), false);
+  await popup.close();
+  await beginPlan(100, 10000, 100, 8000, 1);
+  assert.equal((await preview()).count, 1);
+  await page.mouse.up();
+  saved = await waitPlacements((p) => p[0].s === 8000);
+  assert.deepEqual(saved.slice(1), original.slice(1));
+  assert.equal(await groupMove.isChecked(), false);
+  await groupMove.check();
+  const height = page.getByTestId('position-bottom');
+  await height.fill('1100');
+  await height.press('Enter');
+  saved = await waitPlacements((p) => p[0].bottom === 1100);
+  assert.equal(saved[1].bottom, 1650);
+  await groupMove.uncheck();
+  const wall = page.getByRole('combobox', { name: '配置する壁面' });
+  await wall.selectOption('east');
+  const single = await waitPlacements((p) => p[0].wallId === 'east');
+  assert.deepEqual(single.slice(1), saved.slice(1));
+  checked(
+    'plan and inspector: the popup shares the toggle, off moves one work, and on moves both heights',
+  );
 
   const blocked = structuredClone(seed);
   Object.assign(ps(blocked)[3], { s: 15750, bottom: 1450 });
@@ -253,6 +288,23 @@ try {
   await put();
   await select();
   let camera = await northCamera();
+  await groupMove.uncheck();
+  await begin3D(
+    { x: 0.044, y: 1.45, z: 10 },
+    { x: seed.building.mainWidth / 1000, y: 2.0, z: 10 },
+    camera,
+    1,
+  );
+  assert.equal((await preview()).count, 1);
+  await page.mouse.up();
+  saved = await waitPlacements((p) => p[0].wallId === 'east');
+  assert.deepEqual(saved.slice(1), original.slice(1));
+  assert.equal(await groupMove.isChecked(), false);
+  checked('3D: off moves only the dragged work while keeping the multi-selection');
+
+  await put();
+  await select();
+  camera = await northCamera();
   await begin3D(
     { x: 0.044, y: 1.45, z: 10 },
     { x: seed.building.mainWidth / 1000, y: 2.0, z: 10 },
