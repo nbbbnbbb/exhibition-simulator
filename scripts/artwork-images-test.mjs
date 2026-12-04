@@ -211,7 +211,8 @@ try {
   await page.getByRole('button', { name: '3D', exact: true }).click();
   const placementCanvas = await page.getByTestId('three-canvas').boundingBox();
   const wallX =
-    placementCanvas.x + placementCanvas.width / 2 -
+    placementCanvas.x +
+    placementCanvas.width / 2 -
     (0.95 * placementCanvas.height) / (2 * 3 * Math.tan((25 * Math.PI) / 180));
   const wallY = placementCanvas.y + placementCanvas.height / 2;
   await page.mouse.move(wallX, wallY);
@@ -244,7 +245,8 @@ try {
   const left = Math.round(newWork.width / 4);
   await page.getByRole('spinbutton', { name: '上（mm）', exact: true }).fill(String(top));
   await page.getByRole('spinbutton', { name: '左（mm）', exact: true }).fill(String(left));
-  await page.getByLabel('余白の色', { exact: true }).fill('#ff0000');
+  await page.locator('.intake-color-picker summary').click();
+  await page.getByRole('slider', { name: '彩度', exact: true }).fill('100');
   await page.getByRole('button', { name: 'この画像を適用', exact: true }).click();
   await page.getByRole('button', { name: '画像の割り当てを保存', exact: true }).click();
   const marginSaved = await waitProject(page, (saved) =>

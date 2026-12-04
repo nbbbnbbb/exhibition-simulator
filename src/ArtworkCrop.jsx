@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import HsvPalette from './HsvPalette.jsx';
 import { FULL_QUAD, perspectiveCanvas, validQuad } from './imagePerspective.js';
 import {
   DEFAULT_IMAGE_MARGINS,
@@ -21,15 +22,6 @@ function ImageMarginFields({ margins, onChange, problem }) {
   const setColor = (color) =>
     onChange((current) => ({ ...(current ?? DEFAULT_IMAGE_MARGINS), color }));
 
-  async function pickColor() {
-    try {
-      const { sRGBHex } = await new window.EyeDropper().open();
-      setColor(sRGBHex);
-    } catch {
-      // Dismissing the eyedropper leaves the selected color intact.
-    }
-  }
-
   return (
     <div className="intake-crop-margins" role="group" aria-label="余白設定">
       <div className="intake-actions">
@@ -49,15 +41,6 @@ function ImageMarginFields({ margins, onChange, problem }) {
           />
           上下左右を同期
         </label>
-        <label className="intake-crop-option">
-          余白の色
-          <input type="color" value={margins.color} onChange={(e) => setColor(e.target.value)} />
-        </label>
-        {typeof window.EyeDropper === 'function' && (
-          <button className="intake-secondary" type="button" onClick={pickColor}>
-            スポイト
-          </button>
-        )}
       </div>
       <div className="intake-crop-margin-values">
         {MARGIN_EDGES.map((edge, index) => (
@@ -76,6 +59,7 @@ function ImageMarginFields({ margins, onChange, problem }) {
           </label>
         ))}
       </div>
+      <HsvPalette color={margins.color} onChange={setColor} />
       {problem && (
         <p className="intake-error" role="alert">
           {problem}
