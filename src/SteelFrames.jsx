@@ -66,6 +66,7 @@ export function SteelFrameLibrary({
   frames,
   selected,
   onSelect,
+  onContextMenu,
   onAdd,
   onRegister,
   onRemoveShape,
@@ -118,6 +119,7 @@ export function SteelFrameLibrary({
             key={f.id}
             className={`steel-frame-card ${selected === f.id ? 'selected' : ''}`}
             onClick={() => onSelect(f.id)}
+            onContextMenu={(e) => onContextMenu(e, 'steel-frame', f.id)}
           >
             <strong>{f.name}</strong>
             <span>

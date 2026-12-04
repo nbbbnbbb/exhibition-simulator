@@ -77,6 +77,17 @@ import './catalog.css';
 import './artwork-placement.css';
 import './steel-frames.css';
 
+const EMPTY_SELECTION = [];
+
+function selectId(ids, id, multi, keepGroup) {
+  if (!id) return EMPTY_SELECTION;
+  if (ids.includes(id)) {
+    if (multi) return ids.filter((value) => value !== id);
+    if (keepGroup || ids.length === 1) return ids;
+  }
+  return multi ? [...ids, id] : [id];
+}
+
 function Icon({ name, size = 18, ...props }) {
   const paths = {
     plus: 'M12 5v14M5 12h14',
@@ -309,7 +320,7 @@ function App() {
     const timer = setTimeout(() => setCloudSession(null), remaining);
     return () => clearTimeout(timer);
   }, [cloudSession]);
-  const [selectedPartition, setSelectedPartition] = useState(null),
+  const [partitionSelection, setPartitionSelection] = useState(EMPTY_SELECTION),
     [partitionFace, setPartitionFace] = useState('front');
   const [selectedSteelFrame, setSelectedSteelFrame] = useState(null);
   const [selectedSceneObject, setSelectedSceneObject] = useState(null);
@@ -399,26 +410,34 @@ function App() {
     queue = useRef(Promise.resolve());
   const layout = project.layouts.find((l) => l.id === project.activeLayoutId),
     compare = project.layouts.find((l) => l.id === compareId && l.id !== layout.id);
-  const parts = layout.partitions || [],
-    activePart = parts.find((q) => q.id === selectedPartition);
+  const parts = layout.partitions;
+  const selectedPartitions = useMemo(
+    () => partitionSelection.filter((id) => parts.some((p) => p.id === id)),
+    [parts, partitionSelection],
+  );
+  const activePart = parts.find((p) => p.id === selectedPartitions[0]);
   const steelFrames = layout.steelFrames || [],
     activeSteelFrame = steelFrames.find((f) => f.id === selectedSteelFrame);
   const sceneObjects = layout.sceneObjects || [];
   const activeSceneObject = sceneObjects.find((o) => o.id === selectedSceneObject);
+  useEffect(() => setPartitionSelection(EMPTY_SELECTION), [project.activeLayoutId]);
   useEffect(() => setSelectedSceneObject(null), [project.activeLayoutId]);
   useEffect(() => setSelectedSteelFrame(null), [project.activeLayoutId]);
   useEffect(() => setSelectedSteelLineFace(null), [project.activeLayoutId]);
   const steelLineFaces = useMemo(() => detectSteelLineFaces(steelFrames), [steelFrames]),
     activeSteelLineFace = steelLineFaces.find((face) => face.id === selectedSteelLineFace);
-  const ws = walls(project.building, parts, project.rails),
-    p = layout.placements.find((p) => p.id === selected[0]),
+  const ws = useMemo(
+    () => walls(project.building, parts, project.rails),
+    [project.building, parts, project.rails],
+  );
+  const p = layout.placements.find((p) => p.id === selected[0]),
     a = project.artworks.find((a) => a.id === p?.artworkId),
     w = ws.find((w) => w.id === p?.wallId);
   const selectedWallIds = new Set(
     layout.placements.filter((q) => selected.includes(q.id)).map((q) => q.wallId),
   );
   const groupSelected = selected.length > 1 && selectedWallIds.size === 1;
-  const issues = layoutIssues(project);
+  const issues = useMemo(() => layoutIssues(project), [project]);
   const labelSettings = project.artworkLabels;
   const placingArt = project.artworks.find((art) => art.id === placingArtworkId);
   const movingArt = project.artworks.find(
@@ -428,7 +447,7 @@ function App() {
     setPlacingArtworkId(null);
     setPlacingArtworkBatch(null);
     setMovingPlacementId(null);
-    setMovingPlacementIds([]);
+    setMovingPlacementIds(EMPTY_SELECTION);
     setPlacementPreview(null);
   }, []);
   const startArtworkMove = useCallback((id, ids = [id]) => {
@@ -459,7 +478,7 @@ function App() {
     setHistory((h) => ({ past: [...h.past.slice(-39), h.present], present: d, future: [] }));
     setStorageEnabled(true);
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(null);
     setSelectedSceneObject(null);
     setCompareId('');
@@ -639,25 +658,23 @@ function App() {
         : h,
     );
   }, []);
-  const select = useCallback((id, multi = false) => {
+  const select = useCallback((id, multi = false, keepGroup = false) => {
     setSelectedSceneObject(null);
     cancelPartitionPlacement();
     setSelectedSteelLineFace(null);
     cancelSteelLine();
     setSelectedSteelFrame(null);
-    setSelectedPartition(null);
-    setSelected((ids) =>
-      id ? (multi ? (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]) : [id]) : [],
-    );
+    setPartitionSelection(EMPTY_SELECTION);
+    setSelected((ids) => selectId(ids, id, multi, keepGroup));
   }, []);
-  const selectPartition = useCallback((id) => {
+  const selectPartition = useCallback((id, multi = false, keepGroup = false) => {
     setSelectedSceneObject(null);
     cancelPartitionPlacement();
     setSelectedSteelLineFace(null);
     cancelSteelLine();
     setSelectedSteelFrame(null);
-    setSelected([]);
-    setSelectedPartition(id);
+    setSelected(EMPTY_SELECTION);
+    setPartitionSelection((ids) => selectId(ids, id, multi, keepGroup));
   }, []);
   const selectSteelFrame = useCallback((id) => {
     setSelectedSceneObject(null);
@@ -666,7 +683,7 @@ function App() {
     cancelSteelLine();
     cancelPlacement();
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(id);
     setInspectorTab('placement');
   }, []);
@@ -675,20 +692,31 @@ function App() {
     cancelPlacement();
     cancelPartitionPlacement();
     cancelSteelLine();
-    if (target.type === 'artwork') select(target.id);
-    else if (target.type === 'partition') selectPartition(target.id);
+    if (target.type === 'artwork-catalog') {
+      setContextTarget(target);
+      return;
+    }
+    if (target.type === 'artwork') select(target.id, false, true);
+    else if (target.type === 'partition') selectPartition(target.id, false, true);
     else if (target.type === 'steel-line-face') selectSteelLineFace(target.id);
     else if (target.type === 'scene-object') selectSceneObject(target.id);
     else selectSteelFrame(target.id);
     setContextTarget(target);
   }, []);
+  const openSidebarMenu = useCallback(
+    (event, type, id) => {
+      event.preventDefault();
+      openObjectMenu({ type, id, x: event.clientX, y: event.clientY, anchor: event.currentTarget });
+    },
+    [openObjectMenu],
+  );
   const selectSteelLineFace = useCallback((id) => {
     setSelectedSceneObject(null);
     cancelPartitionPlacement();
     cancelSteelLine();
     cancelPlacement();
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(null);
     setSelectedSteelLineFace(id);
     setInspectorTab('placement');
@@ -721,7 +749,7 @@ function App() {
     setMode('orbit');
     setLibraryTab('steel');
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(null);
     setInspectorTab('placement');
     const point = fromFrame?.kind === 'line' ? steelLineEndpoints(fromFrame)[1] : null;
@@ -812,7 +840,7 @@ function App() {
     cancelPartitionPlacement();
     cancelSteelLine();
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(null);
     setSelectedSteelLineFace(null);
     setSelectedSceneObject(id);
@@ -856,13 +884,40 @@ function App() {
       }),
     [],
   );
-  const remove = useCallback(() => {
-    update((d) => {
-      const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-      l.placements = l.placements.filter((p) => !selected.includes(p.id));
-    });
-    setSelected([]);
-  }, [selected]);
+  const removePlacements = useCallback(
+    (ids) => {
+      if (!ids.length) return;
+      const removed = new Set(ids);
+      update((d) => {
+        const l = d.layouts.find((l) => l.id === d.activeLayoutId);
+        l.placements = l.placements.filter((p) => !removed.has(p.id));
+      });
+      setSelected((current) => current.filter((id) => !removed.has(id)));
+      tell(
+        ids.length > 1 ? `作品 ${ids.length} 点の配置を解除しました` : '作品の配置を削除しました',
+      );
+    },
+    [update, tell],
+  );
+  const removePartitions = useCallback(
+    (ids) => {
+      if (!ids.length) return;
+      const removed = new Set(ids);
+      const faces = new Set(ids.flatMap((id) => [`partition:${id}:front`, `partition:${id}:back`]));
+      update((d) => {
+        const l = d.layouts.find((l) => l.id === layout.id);
+        l.partitions = l.partitions.filter((p) => !removed.has(p.id));
+        l.placements = l.placements.filter((p) => !faces.has(p.wallId));
+      });
+      setPartitionSelection((current) => current.filter((id) => !removed.has(id)));
+      const mounted = new Set(
+        layout.placements.filter((p) => faces.has(p.wallId)).map((p) => p.id),
+      );
+      if (mounted.size) setSelected((current) => current.filter((id) => !mounted.has(id)));
+      tell(ids.length > 1 ? `可動壁 ${ids.length} 枚を削除しました` : '可動壁を削除しました');
+    },
+    [update, layout, tell],
+  );
   const moveGroup = useCallback((id, changes, ids) => {
     update((d) => {
       const l = d.layouts.find((l) => l.id === d.activeLayoutId);
@@ -874,6 +929,7 @@ function App() {
     const key = (e) => {
       if (
         modal ||
+        (contextTarget && e.code === 'Delete') ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) ||
         e.target.isContentEditable
       )
@@ -892,7 +948,11 @@ function App() {
       }
       if (e.code === 'Delete' && selected.length) {
         e.preventDefault();
-        remove();
+        removePlacements(selected);
+      }
+      if (e.code === 'Delete' && selectedPartitions.length) {
+        e.preventDefault();
+        removePartitions(selectedPartitions);
       }
       if (e.code === 'Delete' && selectedSteelFrame) {
         e.preventDefault();
@@ -908,7 +968,7 @@ function App() {
         cancelSteelLine();
         cancelPlacement();
         setSelected([]);
-        setSelectedPartition(null);
+        setPartitionSelection(EMPTY_SELECTION);
         setSelectedSteelFrame(null);
         setSelectedSceneObject(null);
         setMode('orbit');
@@ -931,14 +991,17 @@ function App() {
     };
   }, [
     modal,
+    contextTarget,
     selected,
+    selectedPartitions,
     selectedSteelFrame,
     selectedSceneObject,
     drawingSteelLines,
     steelLinePhase,
     undo,
     redo,
-    remove,
+    removePartitions,
+    removePlacements,
     planWindow,
   ]);
   function addArtwork(artworkId, batch = null) {
@@ -965,7 +1028,7 @@ function App() {
       });
       setSelected(ids);
       setSelectedSteelFrame(null);
-      setSelectedPartition(null);
+      setPartitionSelection(EMPTY_SELECTION);
       cancelPlacement();
       tell(ids.length > 1 ? `作品を${ids.length}点まとめて配置しました` : '作品を配置しました');
     } catch (err) {
@@ -995,7 +1058,7 @@ function App() {
     cancelSteelLine();
     cancelPlacement();
     setSelected([]);
-    setSelectedPartition(null);
+    setPartitionSelection(EMPTY_SELECTION);
     setSelectedSteelFrame(null);
     setSelectedSteelLineFace(null);
     setMode('orbit');
@@ -1196,7 +1259,7 @@ function App() {
     onMoveGroup: moveGroup,
     camera: mode === 'walk' ? camera : null,
     showDimensions: dimensions,
-    selectedPartition,
+    selectedPartitions,
     onSelectPartition: selectPartition,
     onPartitionMove: changePartition,
     showRails: showRails || placingPartition,
@@ -1358,6 +1421,7 @@ function App() {
                       <article
                         className={`art-card ${art.id === a?.id ? 'current' : ''}`}
                         key={art.id}
+                        onContextMenu={(event) => openSidebarMenu(event, 'artwork-catalog', art.id)}
                       >
                         {displaySettings.artworkList === 'cards' && (
                           <div className="art-thumb">
@@ -1448,6 +1512,7 @@ function App() {
               objects={sceneObjects}
               selected={selectedSceneObject}
               onSelect={selectSceneObject}
+              onContextMenu={openSidebarMenu}
               onAdd={addSceneObject}
             />
           ) : libraryTab === 'steel' ? (
@@ -1456,6 +1521,7 @@ function App() {
               frames={steelFrames}
               selected={selectedSteelFrame}
               onSelect={selectSteelFrame}
+              onContextMenu={openSidebarMenu}
               onAdd={addSteelFrame}
               lineFaces={
                 <SteelLineFaceList
@@ -1463,6 +1529,7 @@ function App() {
                   membranes={layout.steelLineMembranes}
                   selected={selectedSteelLineFace}
                   onSelect={selectSteelLineFace}
+                  onContextMenu={openSidebarMenu}
                   onToggle={(id, enabled) => changeSteelLineFace(id, { enabled })}
                 />
               }
@@ -1495,8 +1562,9 @@ function App() {
             <PartitionLibrary
               partitions={parts}
               rails={project.rails}
-              selected={selectedPartition}
+              selected={selectedPartitions}
               onSelect={selectPartition}
+              onContextMenu={openSidebarMenu}
               onAdd={startPartitionPlacement}
               placing={placingPartition}
               onCancel={cancelPartitionPlacement}
@@ -1520,7 +1588,7 @@ function App() {
                     d.activeLayoutId = id;
                   });
                   setSelected([]);
-                  setSelectedPartition(null);
+                  setPartitionSelection(EMPTY_SELECTION);
                   setCompareId('');
                 }}
               >
@@ -1533,7 +1601,7 @@ function App() {
                     onClick={() => {
                       update((d) => (d.activeLayoutId = l.id));
                       setSelected([]);
-                      setSelectedPartition(null);
+                      setPartitionSelection(EMPTY_SELECTION);
                       if (compareId === l.id) setCompareId('');
                     }}
                   >
@@ -1797,7 +1865,7 @@ function App() {
                 displaySettings={displaySettings}
                 cutawayRoof={cutawayRoof}
                 eye={eye}
-                selectedPartition={selectedPartition}
+                selectedPartitions={selectedPartitions}
                 selectedSteelFrame={selectedSteelFrame}
                 onSelectSteelFrame={selectSteelFrame}
                 onSteelFrameMove={changeSteelFrame}
@@ -1876,7 +1944,7 @@ function App() {
                     onObjectContextMenu={openObjectMenu}
                     camera={camera}
                     mini
-                    selectedPartition={selectedPartition}
+                    selectedPartitions={selectedPartitions}
                     onSelectPartition={selectPartition}
                     selectedSteelFrame={selectedSteelFrame}
                     onSelectSteelFrame={selectSteelFrame}
@@ -2157,6 +2225,17 @@ function App() {
               onRemove={() => removeSteelFrame(activeSteelFrame.id)}
               onRegisterSection={() => setModal('steel-section')}
             />
+          ) : selectedPartitions.length > 1 ? (
+            <div className="inspector-section">
+              <p>{selectedPartitions.length}枚の可動壁を選択中</p>
+              <Button
+                icon="trash"
+                className="full danger"
+                onClick={() => removePartitions(selectedPartitions)}
+              >
+                選択した可動壁を削除
+              </Button>
+            </div>
           ) : activePart ? (
             <PartitionInspector
               partition={activePart}
@@ -2164,9 +2243,7 @@ function App() {
               face={partitionFace}
               onFace={setPartitionFace}
               onChange={(changes) => changePartition(activePart.id, changes)}
-              onRemove={() =>
-                setModal({ type: 'delete-partition', id: activePart.id, layoutId: layout.id })
-              }
+              onRemove={() => removePartitions([activePart.id])}
               onDuplicate={() => duplicatePartition(activePart)}
               onLibrary={() => setLibraryTab('artworks')}
             />
@@ -2324,8 +2401,12 @@ function App() {
                   >
                     追加配置
                   </Button>
-                  <Button icon="trash" className="danger" onClick={remove}>
-                    配置解除
+                  <Button
+                    icon="trash"
+                    className="danger"
+                    onClick={() => removePlacements(selected)}
+                  >
+                    {selected.length > 1 ? '全配置解除' : '配置解除'}
                   </Button>
                 </div>
               </div>
@@ -2395,22 +2476,24 @@ function App() {
       {contextTarget &&
         (() => {
           const placement = layout.placements.find((p) => p.id === contextTarget.id);
+          const catalog = contextTarget.type === 'artwork-catalog';
           const art =
-            contextTarget.type === 'artwork' &&
-            project.artworks.find((a) => a.id === placement?.artworkId);
+            (catalog || contextTarget.type === 'artwork') &&
+            project.artworks.find(
+              (a) => a.id === (catalog ? contextTarget.id : placement?.artworkId),
+            );
+          const artworkIds =
+            catalog && art
+              ? layout.placements.filter((p) => p.artworkId === art.id).map((p) => p.id)
+              : selected;
           const partition =
             contextTarget.type === 'partition' && parts.find((p) => p.id === contextTarget.id);
+          const partitionIds =
+            partition && selectedPartitions.includes(partition.id)
+              ? selectedPartitions
+              : [partition?.id];
           const mountedPartition =
-            art && ws.find((wall) => wall.id === placement.wallId)?.partitionId;
-          const confirmPartitionDelete = (id) => {
-            closeContextMenu();
-            setModal({
-              type: 'delete-partition',
-              id,
-              layoutId: layout.id,
-              ownerDocument: contextTarget.ownerDocument,
-            });
-          };
+            art && !catalog && ws.find((wall) => wall.id === placement?.wallId)?.partitionId;
           const steelFrame =
             ['steel-frame', 'steel-membrane'].includes(contextTarget.type) &&
             steelFrames.find((f) => f.id === contextTarget.id);
@@ -2438,21 +2521,39 @@ function App() {
               steelLineFace={steelLineFace}
               membraneFace={membraneFace}
               sceneObject={sceneObject}
+              partitionCount={partitionIds.length}
+              placementCount={artworkIds.length}
+              onDeleteAll={
+                !catalog && art && artworkIds.length > 1
+                  ? () => {
+                      closeContextMenu();
+                      removePlacements(artworkIds);
+                    }
+                  : undefined
+              }
               onDeleteMountedWall={
-                mountedPartition ? () => confirmPartitionDelete(mountedPartition) : undefined
+                mountedPartition
+                  ? () => {
+                      closeContextMenu();
+                      removePartitions([mountedPartition]);
+                    }
+                  : undefined
               }
               onClose={closeContextMenu}
               onInfo={() => {
                 closeContextMenu();
                 window.focus();
-                setModal({ type: 'artwork-info', id: art.id, placementId: placement.id });
+                setModal({
+                  type: 'artwork-info',
+                  id: art.id,
+                  placementId: catalog ? undefined : placement?.id,
+                });
               }}
               onDelete={() => {
                 closeContextMenu();
                 if (sceneObject) removeSceneObject(sceneObject.id);
-                else if (partition) {
-                  confirmPartitionDelete(partition.id);
-                } else if (steelLineFace) {
+                else if (partition) removePartitions(partitionIds);
+                else if (steelLineFace) {
                   changeSteelLineFace(steelLineFace.id, { enabled: false });
                   tell('この面の膜を削除しました。輪郭のラインは残ります');
                 } else if (membraneFace) {
@@ -2472,14 +2573,7 @@ function App() {
                       ? '鉄骨ラインを削除しました'
                       : '鉄骨フレームを削除しました',
                   );
-                } else {
-                  update((d) => {
-                    const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-                    l.placements = l.placements.filter((p) => p.id !== contextTarget.id);
-                  });
-                  setSelected([]);
-                  tell('作品の配置を削除しました');
-                }
+                } else removePlacements(catalog ? artworkIds : [placement.id]);
               }}
             />
           );
@@ -2769,43 +2863,6 @@ function App() {
           />
         </Modal>
       )}
-      {modal?.type === 'delete-partition' &&
-        createPortal(
-          <Modal
-            title="可動壁を削除しますか"
-            subtitle="このプランの可動壁と、その両面に配置した作品の配置を削除します。作品ライブラリは残ります。操作後は元に戻せます。"
-            onClose={() => setModal(null)}
-          >
-            <div className="modal-footer">
-              <Button onClick={() => setModal(null)}>キャンセル</Button>
-              <Button
-                className="danger"
-                onClick={() => {
-                  const onWall = (p) =>
-                    p.wallId === `partition:${modal.id}:front` ||
-                    p.wallId === `partition:${modal.id}:back`;
-                  update((d) => {
-                    const l = d.layouts.find((l) => l.id === modal.layoutId);
-                    if (!l) return;
-                    l.partitions = l.partitions.filter((p) => p.id !== modal.id);
-                    l.placements = l.placements.filter((p) => !onWall(p));
-                  });
-                  setSelectedPartition(null);
-                  setSelected((ids) =>
-                    ids.filter((id) => !layout.placements.some((p) => p.id === id && onWall(p))),
-                  );
-                  setModal(null);
-                  tell('可動壁を削除しました');
-                }}
-              >
-                可動壁を削除
-              </Button>
-            </div>
-          </Modal>,
-          modal.ownerDocument && planWindow?.document === modal.ownerDocument
-            ? modal.ownerDocument.body
-            : document.body,
-        )}
       {modal === 'lighting-sources' && (
         <Modal
           title="日照・照明の条件と根拠"
@@ -2939,7 +2996,7 @@ function App() {
                 });
                 setModal(null);
                 setSelected([]);
-                setSelectedPartition(null);
+                setPartitionSelection(EMPTY_SELECTION);
                 setCompareId('');
               }}
             >
