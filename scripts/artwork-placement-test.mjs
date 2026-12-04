@@ -183,12 +183,13 @@ try {
   checks.push('informational labels excluded from GLB');
   await page.getByRole('button', { name: '平面', exact: true }).click();
   await page.getByRole('button', { name: /^可動壁 \d/ }).click();
-  await addPartitionOnPlan(page);
+  await addPartitionOnPlan(page, 'rail-cross-3', 3000);
   let saved = await waitProject(page, (p) => p.layouts[0].partitions.length === 1);
   const rail = saved.rails.find((r) => r.id === 'rail-cross-3');
+  const partition = saved.layouts[0].partitions[0];
   const work = saved.artworks.find((a) => a.id.endsWith('-goda-gibbon'));
   await page.getByRole('button', { name: /^作品 \d/ }).click();
-  await placeOnPlan(page, work.title, saved.building.mainWidth / 2, rail.z1 - 120);
+  await placeOnPlan(page, work.title, partition.s, rail.z1 - 120);
   saved = await waitProject(page, (p) => p.layouts[0].placements.length === 7);
   assert.equal(
     saved.layouts[0].placements.at(-1).wallId,
