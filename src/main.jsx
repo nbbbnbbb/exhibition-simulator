@@ -1792,6 +1792,7 @@ function App() {
                 selected={selected}
                 compare={compare}
                 mode={mode}
+                visible={view !== 'plan'}
                 grid={grid}
                 displaySettings={displaySettings}
                 cutawayRoof={cutawayRoof}

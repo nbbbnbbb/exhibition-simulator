@@ -46,6 +46,16 @@ import {
 } from './domain.js';
 
 const m = (n) => n / 1000;
+const walkKeys = [
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+];
 
 function artworkFrameGeometry(width, height, depth, faceWidth, faceHeight) {
   // Leave an opening in the front so the image and the frame never share a depth sample.
@@ -79,6 +89,7 @@ export const Scene = forwardRef(function Scene(
     selected,
     compare,
     mode,
+    visible,
     grid,
     displaySettings,
     cutawayRoof,
@@ -132,6 +143,7 @@ export const Scene = forwardRef(function Scene(
     selected,
     compare,
     mode,
+    visible,
     grid,
     displaySettings,
     cutawayRoof,
@@ -210,7 +222,10 @@ export const Scene = forwardRef(function Scene(
       engine.current?.startWalk();
     },
     windowView(side) {
-      if (engine.current) engine.current.requestedWindow = side;
+      const e = engine.current;
+      if (!e) return;
+      e.requestedWindow = side;
+      e.invalidate();
     },
     focus(id) {
       const e = engine.current;
@@ -367,8 +382,7 @@ export const Scene = forwardRef(function Scene(
     screenshot() {
       const e = engine.current;
       if (!e) return;
-      e.renderer.render(e.scene, e.camera);
-      e.drawArtworkOverlay();
+      e.renderScene();
       const a = document.createElement('a');
       a.download = 'MA-view.png';
       a.href = e.artworkOverlayPreview.composite(e.renderer.domElement).toDataURL('image/png');
@@ -396,7 +410,13 @@ export const Scene = forwardRef(function Scene(
         e.rig.rotation.set(0, 0, 0);
         e.camera.position.set(0, 0, 0);
         e.camera.rotation.set(0, 0, 0);
-        await e.renderer.xr.setSession(session);
+        e.xrStarting = true;
+        e.invalidate();
+        try {
+          await e.renderer.xr.setSession(session);
+        } finally {
+          e.xrStarting = false;
+        }
         session.addEventListener(
           'end',
           () => {
@@ -444,6 +464,8 @@ export const Scene = forwardRef(function Scene(
     host.current.dataset.depthPrecision = 'adaptive-near';
     host.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
+    // The 2D label overlay and WebGL must use the same updated world matrices.
+    scene.matrixWorldAutoUpdate = false;
     scene.background = new THREE.Color('#dedfda');
     scene.fog = new THREE.Fog('#dedfda', 100, 200);
     const camera = new THREE.PerspectiveCamera(50, 1, 0.03, 250);
@@ -552,7 +574,10 @@ export const Scene = forwardRef(function Scene(
     let planeHandlePointer = null;
     let yaw = 0,
       pitch = 0;
-    let last = performance.now();
+    let last,
+      animationRunning = false,
+      frameRequested = false;
+    let hasSize = false;
     let walkMode = false;
     let lastCamera = 0;
     const cameraPosition = new THREE.Vector3();
@@ -576,13 +601,16 @@ export const Scene = forwardRef(function Scene(
       artworkSurfaces,
       artworkLabelTextures: new Map(),
       artworkOverlayPreview,
-      drawArtworkOverlay() {
+      invalidate,
+      renderScene() {
         const c = current.current;
+        scene.updateMatrixWorld();
         artworkOverlayPreview.draw(
           renderer.xr.isPresenting ? null : c.labelSettings,
           c.selected,
           !!drag,
         );
+        renderer.render(scene, camera);
       },
       ghostGroup,
       previewGroup,
@@ -660,6 +688,7 @@ export const Scene = forwardRef(function Scene(
             .add(new THREE.Vector3(0.8, 0.9, 1).normalize().multiplyScalar(distance));
         }
         controls.update();
+        invalidate();
       },
       startWalk(side) {
         const b = current.current.project.building;
@@ -672,6 +701,7 @@ export const Scene = forwardRef(function Scene(
         pitch = 0;
         camera.rotation.set(0, 0, 0);
         renderer.domElement.focus();
+        invalidate();
       },
     };
     engine.current = e;
@@ -704,6 +734,7 @@ export const Scene = forwardRef(function Scene(
         constraint,
       });
       workPlaneGroup.position.set(...(snap?.point || position).map(m));
+      invalidate();
       const preview = snap
         ? { point: snap.point, snapped: true, snapLabel: snap.label, valid: true }
         : null;
@@ -730,17 +761,20 @@ export const Scene = forwardRef(function Scene(
         planeHandleOrigin && axes.length ? { origin: planeHandleOrigin, axes } : null,
       );
     });
+    planeControls.addEventListener('change', invalidate);
     e.fit();
     const resize = new ResizeObserver(() => {
       const r = host.current?.getBoundingClientRect();
       if (r) artworkOverlayPreview.resize(r.width, r.height);
-      if (!r?.width || !r.height) {
+      hasSize = !!(r?.width && r.height);
+      if (!hasSize) {
         e.cancelObjectDrag();
         return;
       }
       renderer.setSize(r.width, r.height);
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
+      invalidate();
     });
     resize.observe(host.current);
     function cast(ev) {
@@ -899,6 +933,7 @@ export const Scene = forwardRef(function Scene(
         steelLinePointer(e.lastSteelPointer);
     };
     const cameraChange = () => {
+      invalidate();
       if (e.lastPartitionPointer && current.current.placingPartition)
         partitionPointer(e.lastPartitionPointer);
       e.refreshSteelPreview();
@@ -1142,6 +1177,7 @@ export const Scene = forwardRef(function Scene(
       if (lookPointer !== null) {
         yaw -= ev.movementX * 0.003;
         pitch = THREE.MathUtils.clamp(pitch - ev.movementY * 0.003, -1.25, 1.25);
+        invalidate();
         return;
       }
       if (!drag) return;
@@ -1188,6 +1224,8 @@ export const Scene = forwardRef(function Scene(
               next.id,
           );
           group?.position.set(m(next.x), m(next.y), m(next.z));
+          artworkOverlayPreview.invalidate();
+          invalidate();
         } catch {}
         return;
       }
@@ -1213,6 +1251,7 @@ export const Scene = forwardRef(function Scene(
         }
       }
       renderer.shadowMap.needsUpdate = true;
+      invalidate();
     }
     function partitionDragPreview(ev, d) {
       const c = current.current;
@@ -1254,6 +1293,7 @@ export const Scene = forwardRef(function Scene(
         renderer.domElement.releasePointerCapture(pointerId);
       if (d) {
         artworkOverlayPreview.invalidate();
+        invalidate();
         controls.enabled = current.current.mode !== 'walk' && !planeControls.dragging;
         if (d.type === 'workplane') {
           if (ev?.type !== 'pointerup') {
@@ -1283,6 +1323,7 @@ export const Scene = forwardRef(function Scene(
               o.userData[d.type === 'scene-object' ? 'sceneObjectId' : 'steelFrameId'] === d.id,
           );
           mesh?.position.set(m(d.p.x), m(d.p.y), m(d.p.z));
+          renderer.shadowMap.needsUpdate = true;
           if (ev?.type === 'pointerup' && (d.next.x !== d.p.x || d.next.z !== d.p.z))
             (d.type === 'scene-object'
               ? current.current.onSceneObjectMove
@@ -1336,21 +1377,12 @@ export const Scene = forwardRef(function Scene(
         return;
       keys.add(ev.code);
       if (ev.code === 'Escape') e.cancelObjectDrag();
-      if (
-        current.current.mode === 'walk' &&
-        [
-          'KeyW',
-          'KeyA',
-          'KeyS',
-          'KeyD',
-          'ArrowUp',
-          'ArrowDown',
-          'ArrowLeft',
-          'ArrowRight',
-          'Space',
-        ].includes(ev.code)
-      )
-        ev.preventDefault();
+      if (current.current.mode === 'walk') {
+        if (walkKeys.includes(ev.code)) {
+          ev.preventDefault();
+          invalidate();
+        } else if (ev.code === 'Space') ev.preventDefault();
+      }
     };
     const keyup = (ev) => keys.delete(ev.code);
     const blur = () => {
@@ -1403,13 +1435,27 @@ export const Scene = forwardRef(function Scene(
       });
       return ctrl;
     });
-    renderer.setAnimationLoop((time) => {
-      const dt = Math.min((time - last) / 1000, 0.05);
+    function invalidate() {
+      if (engine.current !== e) return;
+      frameRequested = true;
+      if (animationRunning) return;
+      animationRunning = true;
+      last = performance.now();
+      renderer.setAnimationLoop(frame);
+    }
+    function restoreContext() {
+      renderer.shadowMap.needsUpdate = true;
+      invalidate();
+    }
+    renderer.domElement.addEventListener('webglcontextrestored', restoreContext);
+    function frame(time) {
+      frameRequested = false;
+      const dt = THREE.MathUtils.clamp((time - last) / 1000, 0, 0.05);
       last = time;
+      if (e.xrStarting && !renderer.xr.isPresenting) return;
       const c = current.current;
-      const activeLighting = c.project.layouts.find(
-        (l) => l.id === c.project.activeLayoutId,
-      ).lighting;
+      const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId);
+      const walking = c.mode === 'walk' && walkKeys.some((key) => keys.has(key));
       // Preserve the real mm offsets while improving distant depth resolution.
       // Keep a close clip plane for walk/VR; orbit inspection uses its distance.
       const near =
@@ -1421,7 +1467,7 @@ export const Scene = forwardRef(function Scene(
         camera.updateProjectionMatrix();
       }
       host.current.dataset.cameraNear = String(camera.near);
-      const sunStatus = e.lightingRig.update(activeLighting);
+      const sunStatus = e.lightingRig.update(layout.lighting);
       if (sunStatus && host.current) {
         host.current.dataset.sunAltitude = sunStatus.altitude.toFixed(2);
         host.current.dataset.sunAzimuth = sunStatus.azimuth.toFixed(2);
@@ -1491,7 +1537,7 @@ export const Scene = forwardRef(function Scene(
                   target.x * 1000,
                   target.z * 1000,
                   c.project.building,
-                  c.project.layouts.find((l) => l.id === c.project.activeLayoutId).partitions,
+                  layout.partitions,
                   c.project.rails,
                 )
               ) {
@@ -1531,7 +1577,7 @@ export const Scene = forwardRef(function Scene(
                 (head.x + dir.x) * 1000,
                 (head.z + dir.z) * 1000,
                 c.project.building,
-                c.project.layouts.find((l) => l.id === c.project.activeLayoutId).partitions,
+                layout.partitions,
                 c.project.rails,
               )
             ) {
@@ -1562,21 +1608,23 @@ export const Scene = forwardRef(function Scene(
           const dx = ((-Math.sin(yaw) * forward + Math.cos(yaw) * right) * speed) / denom,
             dz = ((-Math.cos(yaw) * forward - Math.sin(yaw) * right) * speed) / denom;
           if (
+            dx &&
             isWalkable(
               (camera.position.x + dx) * 1000,
               camera.position.z * 1000,
               c.project.building,
-              c.project.layouts.find((l) => l.id === c.project.activeLayoutId).partitions,
+              layout.partitions,
               c.project.rails,
             )
           )
             camera.position.x += dx;
           if (
+            dz &&
             isWalkable(
               camera.position.x * 1000,
               (camera.position.z + dz) * 1000,
               c.project.building,
-              c.project.layouts.find((l) => l.id === c.project.activeLayoutId).partitions,
+              layout.partitions,
               c.project.rails,
             )
           )
@@ -1589,9 +1637,8 @@ export const Scene = forwardRef(function Scene(
         }
         walkMode = c.mode === 'walk';
       }
-      renderer.render(scene, camera);
-      e.drawArtworkOverlay();
-      if (c.mode === 'walk' && time - lastCamera > 250) {
+      if (renderer.xr.isPresenting || (c.visible && hasSize)) e.renderScene();
+      if (c.mode === 'walk' && (!walking || time - lastCamera > 250)) {
         lastCamera = time;
         (renderer.xr.isPresenting ? renderer.xr.getCamera() : camera).getWorldPosition(
           cameraPosition,
@@ -1604,10 +1651,15 @@ export const Scene = forwardRef(function Scene(
           c.onCamera?.({ x, z });
         }
       }
-    });
+      if (!frameRequested && !walking && !renderer.xr.isPresenting && !e.xrStarting) {
+        animationRunning = false;
+        renderer.setAnimationLoop(null);
+      }
+    }
     return () => {
       resize.disconnect();
       renderer.setAnimationLoop(null);
+      renderer.domElement.removeEventListener('webglcontextrestored', restoreContext);
       renderer.domElement.removeEventListener('pointerdown', down, true);
       renderer.domElement.removeEventListener('contextmenu', contextMenu, true);
       renderer.domElement.removeEventListener('pointermove', move);
@@ -1628,6 +1680,7 @@ export const Scene = forwardRef(function Scene(
       e.artworkSurfaces.forEach(clearArtworkLabel);
       e.artworkLabelTextures.forEach((label) => label.map.dispose());
       scene.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose();
         o.geometry?.dispose();
         if (o.material) {
           for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -1652,6 +1705,7 @@ export const Scene = forwardRef(function Scene(
       while (g.children.length) {
         const o = g.children[0];
         o.traverse((n) => {
+          if (n.isInstancedMesh) n.dispose();
           n.geometry?.dispose();
           if (n.material)
             for (const mat of Array.isArray(n.material) ? n.material : [n.material]) {
@@ -1695,6 +1749,23 @@ export const Scene = forwardRef(function Scene(
       mesh.receiveShadow = true;
       g.add(mesh);
       return mesh;
+    };
+    const addBoxes = (group, boxes, color) => {
+      if (!boxes.length) return;
+      const mesh = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        material(color),
+        boxes.length,
+      );
+      const matrix = new THREE.Matrix4();
+      boxes.forEach(({ width, height, depth, x, y, z }, i) => {
+        matrix.makeScale(m(width), m(height), m(depth)).setPosition(m(x), m(y), m(z));
+        mesh.setMatrixAt(i, matrix);
+      });
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.instanceMatrix.needsUpdate = true;
+      group.add(mesh);
     };
     const shape = new THREE.Shape();
     polygon(b).forEach(([x, z], i) => (i ? shape.lineTo(m(x), -m(z)) : shape.moveTo(m(x), -m(z))));
@@ -1764,8 +1835,7 @@ export const Scene = forwardRef(function Scene(
       skirting.rotation.copy(mesh.rotation);
       e.world.add(skirting);
     }
-    for (const f of glazingFrames(b))
-      box(e.world, f.width, f.height, f.depth, f.x, f.y, f.z, '#65716d');
+    addBoxes(e.world, glazingFrames(b), '#65716d');
     {
       for (const r of project.rails) {
         const line = new THREE.Line(
@@ -1933,8 +2003,16 @@ export const Scene = forwardRef(function Scene(
         b.length - 4970 - 3650 / 2,
         '#b3b4a8',
       );
-      for (let x = west; x < b.mainWidth; x += 220)
-        box(mezzanine, 30, 950, 30, x, b.mezzanineHeight + 615, b.length - 4970 - 3650, '#9baba1');
+      const posts = [];
+      const post = (x, z) => ({
+        width: 30,
+        height: 950,
+        depth: 30,
+        x,
+        y: b.mezzanineHeight + 615,
+        z,
+      });
+      for (let x = west; x < b.mainWidth; x += 220) posts.push(post(x, b.length - 4970 - 3650));
       box(
         mezzanine,
         b.overallWidth,
@@ -1945,8 +2023,8 @@ export const Scene = forwardRef(function Scene(
         b.length - 4970 - 3650,
         '#8d9b94',
       );
-      for (let z = junction; z < b.length - 4970; z += 220)
-        box(mezzanine, 30, 950, 30, 0, b.mezzanineHeight + 615, z, '#9baba1');
+      for (let z = junction; z < b.length - 4970; z += 220) posts.push(post(0, z));
+      addBoxes(mezzanine, posts, '#9baba1');
     }
     box(
       e.world,
@@ -1992,7 +2070,7 @@ export const Scene = forwardRef(function Scene(
       const source = placementImage(p, a);
       let tex = e.textures.get(source);
       if (source && !tex) {
-        tex = e.loader.load(source);
+        tex = e.loader.load(source, e.invalidate);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = Math.min(8, e.renderer.capabilities.getMaxAnisotropy());
         e.textures.set(source, tex);
@@ -2253,7 +2331,7 @@ export const Scene = forwardRef(function Scene(
       const source = placementImage(p, art);
       let texture = e.textures.get(source);
       if (source && !texture) {
-        texture = e.loader.load(source);
+        texture = e.loader.load(source, e.invalidate);
         texture.colorSpace = THREE.SRGBColorSpace;
         e.textures.set(source, texture);
       }
@@ -2314,5 +2392,30 @@ export const Scene = forwardRef(function Scene(
       e.previewGroup.children.filter((g) => g.visible).length,
     );
   }, [placementPreview, placingArtworkId, movingPlacementId, movingPlacementIds, project]);
+  useEffect(() => {
+    engine.current?.invalidate();
+  }, [
+    project,
+    compare,
+    visible,
+    mode,
+    grid,
+    cutawayRoof,
+    eye,
+    displaySettings,
+    showRails,
+    ...geometryDependencies,
+    selected,
+    labelKey,
+    placingPartition,
+    partitionPreview,
+    steelLineTool,
+    steelLinePreview,
+    placingArtworkId,
+    placingArtworkBatch,
+    movingPlacementId,
+    movingPlacementIds,
+    placementPreview,
+  ]);
   return <div className="scene-host" ref={host} />;
 });
