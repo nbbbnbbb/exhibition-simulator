@@ -23,7 +23,7 @@ const { chromium } = playwright;
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
   headless: true,
-  args: ['--enable-webgl', '--use-angle=swiftshader'],
+  args: ['--enable-webgl', `--use-angle=${process.env.PLAYWRIGHT_ANGLE || 'swiftshader'}`],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 const errors = [];
@@ -254,7 +254,11 @@ try {
     () => document.querySelector('[data-testid=partition-s]').value === '5000',
   );
   // Project the wall centre through the actual overview camera, then drag its mesh.
+  await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.getByRole('button', { name: '全体を表示', exact: true }).click();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   const cbox = await page.locator('canvas').boundingBox();
   const cam = new THREE.PerspectiveCamera(50, cbox.width / cbox.height, 0.03, 250);
   cam.position.set(json.building.mainWidth / 1000 + 22, 29, json.building.length / 1000 + 13);
@@ -265,8 +269,9 @@ try {
   );
   cam.updateMatrixWorld();
   const rail = json.rails.find((r) => r.id === 'rail-cross-3');
-  const projected = new THREE.Vector3(5, 2.5, rail.z1 / 1000).project(cam);
-  const target = new THREE.Vector3(6.2, 0, rail.z1 / 1000).project(cam);
+  const vertical = json.rails.find((r) => r.id === 'rail-centre');
+  const projected = new THREE.Vector3(4.5, 3.8, (rail.z1 + 100) / 1000).project(cam);
+  const target = new THREE.Vector3(vertical.x1 / 1000, 0, (rail.z1 + 3700) / 1000).project(cam);
   const px = cbox.x + ((projected.x + 1) / 2) * cbox.width,
     py = cbox.y + ((1 - projected.y) / 2) * cbox.height;
   await page.mouse.move(px, py);
@@ -276,14 +281,19 @@ try {
     cbox.y + ((1 - target.y) / 2) * cbox.height,
     { steps: 6 },
   );
+  await page.getByText('可動壁を移動中', { exact: true }).waitFor();
   await page.mouse.up();
-  await page.waitForFunction(
-    () => document.querySelector('[data-testid=partition-s]').value !== '5000',
+  await waitProject(
+    page,
+    (project) =>
+      project.layouts.find((layout) => layout.id === project.activeLayoutId).partitions[0]
+        ?.railId === vertical.id,
   );
   await page.getByRole('button', { name: '元に戻す', exact: true }).click();
   await page.waitForFunction(
     () => document.querySelector('[data-testid=partition-s]').value === '5000',
   );
+  await page.getByRole('button', { name: '並べる', exact: true }).click();
   const partId = await page.locator('.plan-partition').getAttribute('data-partition-id');
   // Place works on both sides; preserve their local coordinates when rotating the wall.
   await page.getByRole('button', { name: '作品を選んで、この面に配置', exact: true }).click();

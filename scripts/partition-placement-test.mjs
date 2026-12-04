@@ -285,8 +285,16 @@ try {
   );
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.getByRole('button', { name: '全体を表示', exact: true }).click();
   await addArt.click();
-  await at3D(joined, 4900, rail.z1 + 100, true, 1.5);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await at3D(joined, 5100, rail.z1 + 100, false, 1.5);
+  await page.waitForFunction(
+    () => document.querySelector('.scene-host').dataset.previewValid === 'true',
+  );
+  await at3D(joined, 5100, rail.z1 + 100, true, 1.5);
   const bothSides = await waitProject(page, (p) => placedWorks(p).length === 2);
   assert.equal(placedWorks(bothSides)[1].wallId, `partition:${parts(joined)[1].id}:back`);
   await page.reload({ waitUntil: 'networkidle' });
