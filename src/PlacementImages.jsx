@@ -1,25 +1,66 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
+import { cropReady } from './imagePerspective.js';
 import { placementImage } from './artworkPlacement.js';
 import { format } from './domain.js';
-import { readImage } from './storage.js';
+import { cropSavedImage, readImage } from './storage.js';
 
 export default function PlacementImages({ items, onSave, onClose, Modal, Button }) {
   const [images, setImages] = useState({});
   const [pending, setPending] = useState(0);
   const [errors, setErrors] = useState({});
+  const [editing, setEditing] = useState(null);
+  const [crop, setCrop] = useState(FULL_IMAGE);
+  const [ready, setReady] = useState(false);
+  const [cropError, setCropError] = useState('');
+  const files = useRef(new Map());
   const setImage = (id, image) => setImages((current) => ({ ...current, [id]: image }));
+  const objectURL = editing?.file ? editing.src : null;
+  useEffect(() => {
+    if (objectURL) return () => URL.revokeObjectURL(objectURL);
+  }, [objectURL]);
+
   async function assign(id, file) {
     if (!file) return;
     setPending((count) => count + 1);
     setErrors((current) => ({ ...current, [id]: '' }));
     try {
-      setImage(id, await readImage(file));
+      const image = await readImage(file);
+      files.current.set(id, file);
+      setImage(id, image);
     } catch (error) {
       setErrors((current) => ({ ...current, [id]: error.message }));
     } finally {
       setPending((count) => count - 1);
     }
   }
+
+  function editImage(id, image, label) {
+    const file = files.current.get(id);
+    setCrop(FULL_IMAGE);
+    setReady(false);
+    setCropError('');
+    setEditing({ id, label, file, src: file ? URL.createObjectURL(file) : image });
+  }
+
+  async function applyCrop() {
+    if (pending || !ready || !cropReady(crop)) return;
+    setPending((count) => count + 1);
+    setCropError('');
+    try {
+      const image = editing.file
+        ? await readImage(editing.file, { crop })
+        : await cropSavedImage(editing.src, crop);
+      files.current.delete(editing.id);
+      setImage(editing.id, image);
+      setEditing(null);
+    } catch {
+      setCropError('作品画像を処理できませんでした。範囲を調整してください');
+    } finally {
+      setPending((count) => count - 1);
+    }
+  }
+
   return (
     <Modal
       title="作品ごとの画像を割り当て"
@@ -27,55 +68,110 @@ export default function PlacementImages({ items, onSave, onClose, Modal, Button 
       onClose={onClose}
       wide
     >
-      <div className="placement-image-list">
-        {items.map(({ placement, art, wall }, index) => {
-          const id = placement.id;
-          const customImage = Object.hasOwn(images, id) ? images[id] : placement.image;
-          const image = placementImage({ image: customImage }, art);
-          const label = `${index + 1}点目 ${art.title}`;
-          return (
-            <div className="placement-image-row" key={id}>
-              {image ? <img src={image} alt="" /> : <div className="no-art-image">画像なし</div>}
-              <div>
-                <strong>{label}</strong>
-                <p>
-                  {wall.name} · 中心 {format(placement.s)} mm · 下端 {format(placement.bottom)} mm
-                </p>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  aria-label={`${label}の画像`}
-                  disabled={pending > 0}
-                  onChange={(event) => {
-                    assign(id, event.target.files[0]);
-                    event.target.value = '';
-                  }}
-                />
-                {customImage && (
-                  <button
-                    type="button"
-                    disabled={pending > 0}
-                    onClick={() => setImage(id, undefined)}
-                  >
-                    ライブラリの画像に戻す
-                  </button>
-                )}
-                {Object.hasOwn(errors, id) && errors[id] && <p role="alert">{errors[id]}</p>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="modal-footer">
-        <Button onClick={onClose}>キャンセル</Button>
-        <Button
-          className="primary"
-          disabled={pending > 0 || !Object.keys(images).length}
-          onClick={() => onSave(images)}
-        >
-          {pending ? '画像を処理中…' : '画像の割り当てを保存'}
-        </Button>
-      </div>
+      {editing ? (
+        <>
+          <p>{editing.label}</p>
+          <fieldset className="artwork-form" disabled={pending > 0}>
+            <ArtworkCrop
+              key={editing.src}
+              src={editing.src}
+              crop={crop}
+              onChange={setCrop}
+              onImageLoad={() => setReady(true)}
+              onImageError={() => setCropError('作品画像を開けませんでした')}
+              previewLabel="割り当てプレビュー"
+              previewAlt="割り当てる作品画像"
+            />
+          </fieldset>
+          {cropError && (
+            <p className="form-error" role="alert">
+              {cropError}
+            </p>
+          )}
+          <div className="modal-footer">
+            <Button disabled={pending > 0} onClick={() => setEditing(null)}>
+              トリミングを取り消す
+            </Button>
+            <Button
+              className="primary"
+              disabled={pending > 0 || !ready || !cropReady(crop)}
+              onClick={applyCrop}
+            >
+              この画像を適用
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="placement-image-list">
+            {items.map(({ placement, art, wall }, index) => {
+              const id = placement.id;
+              const customImage = Object.hasOwn(images, id) ? images[id] : placement.image;
+              const image = placementImage({ image: customImage }, art);
+              const label = `${index + 1}点目 ${art.title}`;
+              return (
+                <div className="placement-image-row" key={id}>
+                  {image ? (
+                    <img src={image} alt="" />
+                  ) : (
+                    <div className="no-art-image">画像なし</div>
+                  )}
+                  <div>
+                    <strong>{label}</strong>
+                    <p>
+                      {wall.name} · 中心 {format(placement.s)} mm · 下端 {format(placement.bottom)}{' '}
+                      mm
+                    </p>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      aria-label={`${label}の画像`}
+                      disabled={pending > 0}
+                      onChange={(event) => {
+                        assign(id, event.target.files[0]);
+                        event.target.value = '';
+                      }}
+                    />
+                    {image && (
+                      <button
+                        type="button"
+                        disabled={pending > 0}
+                        aria-label={`${label}の画像をトリミング`}
+                        onClick={() => editImage(id, image, label)}
+                      >
+                        画像をトリミング
+                      </button>
+                    )}
+                    {customImage && (
+                      <button
+                        type="button"
+                        disabled={pending > 0}
+                        onClick={() => {
+                          files.current.delete(id);
+                          setImage(id, undefined);
+                        }}
+                      >
+                        ライブラリの画像に戻す
+                      </button>
+                    )}
+                    {Object.hasOwn(errors, id) && errors[id] && <p role="alert">{errors[id]}</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="modal-footer">
+            <Button onClick={onClose}>キャンセル</Button>
+            <Button
+              className="primary"
+              disabled={pending > 0 || !Object.keys(images).length}
+              onClick={() => onSave(images)}
+            >
+              {pending ? '画像を処理中…' : '画像の割り当てを保存'}
+            </Button>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

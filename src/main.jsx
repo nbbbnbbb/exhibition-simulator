@@ -8,6 +8,7 @@ import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
 import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
 import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
+import { cropReady } from './imagePerspective.js';
 import CloudProjects from './CloudProjects.jsx';
 import { cloudURL, parseCloudURL, readCloudProject } from './cloudStorage.js';
 import PackingFields from './PackingFields.jsx';
@@ -3188,7 +3189,7 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
   }
 
   async function saveArtwork() {
-    if (saving.current || (imageEdit && !imageReady)) return;
+    if (saving.current || (imageEdit && (!imageReady || !cropReady(crop)))) return;
     const title = draft.title.trim();
     if (!title) {
       setError('作品名を入力してください');
@@ -3446,7 +3447,7 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
         )}
         <Button
           className="primary"
-          disabled={busy || Boolean(imageEdit && !imageReady)}
+          disabled={busy || Boolean(imageEdit && (!imageReady || !cropReady(crop)))}
           onClick={saveArtwork}
         >
           {' '}

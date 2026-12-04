@@ -10,6 +10,19 @@ export async function pointOnPlan(page, x, z, click = false, button = 'left') {
   await page.mouse.move(point.x, point.y);
   if (click) await page.mouse.click(point.x, point.y, { button });
 }
+export async function selectCropPoints(page, points, touch = false) {
+  await page.getByRole('button', { name: '四点指定', exact: true }).click();
+  const frame = page.locator('.intake-crop-frame');
+  await frame.scrollIntoViewIfNeeded();
+  for (const [u, v] of points) {
+    const box = await frame.boundingBox();
+    const x = box.x + box.width * u;
+    const y = box.y + box.height * v;
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  }
+}
+
 export async function confirmSteelWorkplane(page) {
   await page.getByRole('button', { name: 'この平面でラインを描く', exact: true }).click();
   await page.waitForFunction(

@@ -1,13 +1,16 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FULL_QUAD, perspectiveCanvas, validQuad } from './imagePerspective.js';
 
 export const FULL_IMAGE = { left: 0, top: 0, right: 100, bottom: 100 };
 const percent = (n) => Math.max(0, Math.min(100, Math.round(n)));
+const finePercent = (n) => Math.max(0, Math.min(100, Math.round(n * 100) / 100));
+const corners = ['左上', '右上', '右下', '左下'];
 
-function point(event) {
+function point(event, round = percent) {
   const bounds = event.currentTarget.getBoundingClientRect();
   return {
-    x: percent(((event.clientX - bounds.left) / bounds.width) * 100),
-    y: percent(((event.clientY - bounds.top) / bounds.height) * 100),
+    x: round(((event.clientX - bounds.left) / bounds.width) * 100),
+    y: round(((event.clientY - bounds.top) / bounds.height) * 100),
   };
 }
 
@@ -23,11 +26,76 @@ export default function ArtworkCrop({
   const [aspect, setAspect] = useState(null);
   const [drag, setDrag] = useState(null);
   const start = useRef(null);
-  const box = drag || crop;
+  const source = useRef(null);
+  const preview = useRef(null);
+  const previousRect = useRef(FULL_IMAGE);
+  const previousPoints = useRef([]);
+  const fourPoint = !!crop.points;
+  const points = fourPoint ? drag || crop.points : [];
+  const valid = fourPoint && validQuad(crop.points);
+  const box = fourPoint ? FULL_IMAGE : drag || crop;
   const width = box.right - box.left,
     height = box.bottom - box.top;
+
+  useEffect(() => {
+    if (!aspect || !valid || !preview.current) return;
+    const image = source.current;
+    perspectiveCanvas(
+      image,
+      image.naturalWidth,
+      image.naturalHeight,
+      crop.points,
+      400,
+      preview.current,
+    );
+  }, [aspect, crop, valid]);
+
+  function chooseMode(usePoints) {
+    if (usePoints === fourPoint) return;
+    if (fourPoint) {
+      previousPoints.current = crop.points;
+      onChange(previousRect.current);
+    } else {
+      previousRect.current = crop;
+      onChange({ points: previousPoints.current });
+    }
+  }
+
+  function updatePoint(index, next) {
+    return crop.points.map((current, i) => (i === index ? next : current));
+  }
+
+  function down(event) {
+    if (
+      !aspect ||
+      !event.isPrimary ||
+      event.button !== 0 ||
+      event.currentTarget.closest('fieldset:disabled')
+    )
+      return;
+    if (fourPoint) {
+      const handle = event.target.closest('[data-corner]');
+      if (!handle) {
+        if (crop.points.length < 4)
+          onChange({ points: [...crop.points, point(event, finePercent)] });
+        return;
+      }
+      start.current = { id: event.pointerId, corner: Number(handle.dataset.corner) };
+    } else start.current = { ...point(event), id: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
   const move = (event) => {
     if (start.current?.id !== event.pointerId) return;
+    if (fourPoint) {
+      const next = updatePoint(start.current.corner, point(event, finePercent));
+      if (event.type === 'pointerup') {
+        onChange({ points: next });
+        start.current = null;
+        setDrag(null);
+      } else setDrag(next);
+      return;
+    }
     const from = start.current,
       to = point(event);
     const next = {
@@ -47,19 +115,53 @@ export default function ArtworkCrop({
     <section className="intake-crop" aria-label="トリミング">
       <div className="intake-crop-heading">
         <h2>画像をトリミング</h2>
-        <button className="intake-secondary" type="button" onClick={() => onChange(FULL_IMAGE)}>
+        <button
+          className="intake-secondary"
+          type="button"
+          onClick={() => onChange(fourPoint ? { points: FULL_QUAD } : FULL_IMAGE)}
+        >
           元の範囲に戻す
         </button>
       </div>
-      <p>画像をドラッグするか、下のスライダーで残す範囲を選べます。</p>
+      <div className="intake-crop-modes" role="group" aria-label="トリミング方法">
+        <button
+          className="intake-secondary"
+          type="button"
+          aria-pressed={!fourPoint}
+          onClick={() => chooseMode(false)}
+        >
+          矩形
+        </button>
+        <button
+          className="intake-secondary"
+          type="button"
+          aria-pressed={fourPoint}
+          onClick={() => chooseMode(true)}
+        >
+          四点指定
+        </button>
+      </div>
+      {fourPoint ? (
+        <>
+          <p aria-live="polite">
+            {points.length < 4
+              ? `左上 → 右上 → 右下 → 左下の順にクリック。次は「${corners[points.length]}」です。`
+              : '点はドラッグや矢印キーで調整できます。右側のプレビューで補正結果を確認してください。'}
+          </p>
+          {!valid && points.length === 4 && (
+            <p className="intake-error" role="alert">
+              左上から時計回りに、四辺が交差しないよう調整してください。
+            </p>
+          )}
+        </>
+      ) : (
+        <p>画像をドラッグするか、下のスライダーで残す範囲を選べます。</p>
+      )}
       <div className="intake-crop-images">
         <div
-          className="intake-crop-frame"
-          onPointerDown={(event) => {
-            if (!aspect || !event.isPrimary || event.button !== 0) return;
-            start.current = { ...point(event), id: event.pointerId };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
+          className={`intake-crop-frame ${fourPoint ? 'four-point' : ''}`}
+          style={fourPoint && aspect ? { width: `min(100%, ${420 * aspect}px)` } : undefined}
+          onPointerDown={down}
           onPointerMove={move}
           onPointerUp={move}
           onLostPointerCapture={() => {
@@ -68,6 +170,7 @@ export default function ArtworkCrop({
           }}
         >
           <img
+            ref={source}
             src={src}
             alt="トリミング前の作品画像"
             draggable={false}
@@ -77,7 +180,64 @@ export default function ArtworkCrop({
             }}
             onError={onImageError}
           />
-          {aspect && (
+          {aspect && fourPoint && (
+            <>
+              <svg
+                className="intake-crop-quad"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {points.length === 4 && (
+                  <path
+                    d={`M0 0H100V100H0Z M${points.map(({ x, y }) => `${x},${y}`).join(' L')}Z`}
+                    fillRule="evenodd"
+                    fill="#1118"
+                  />
+                )}
+                <polyline
+                  points={[...points, ...(points.length === 4 ? [points[0]] : [])]
+                    .map(({ x, y }) => `${x},${y}`)
+                    .join(' ')}
+                  fill="none"
+                  stroke={points.length === 4 && !validQuad(points) ? '#e95743' : '#fff'}
+                  strokeWidth="2"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+              {points.map(({ x, y }, i) => (
+                <button
+                  type="button"
+                  className="intake-crop-handle"
+                  key={corners[i]}
+                  data-corner={i}
+                  style={{ left: `${x}%`, top: `${y}%` }}
+                  aria-label={`${i + 1}点目、${corners[i]}`}
+                  onKeyDown={(event) => {
+                    const steps = {
+                      ArrowLeft: [-1, 0],
+                      ArrowRight: [1, 0],
+                      ArrowUp: [0, -1],
+                      ArrowDown: [0, 1],
+                    };
+                    if (!steps[event.key]) return;
+                    event.preventDefault();
+                    const [dx, dy] = steps[event.key];
+                    const step = event.shiftKey ? 1 : 0.1;
+                    onChange({
+                      points: updatePoint(i, {
+                        x: finePercent(x + dx * step),
+                        y: finePercent(y + dy * step),
+                      }),
+                    });
+                  }}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </>
+          )}
+          {aspect && !fourPoint && (
             <div
               className="intake-crop-selection"
               style={{
@@ -89,7 +249,13 @@ export default function ArtworkCrop({
             />
           )}
         </div>
-        {aspect && (
+        {aspect && fourPoint && valid && (
+          <figure className="intake-crop-result">
+            <figcaption>{previewLabel}</figcaption>
+            <canvas ref={preview} role="img" aria-label={previewAlt} />
+          </figure>
+        )}
+        {aspect && !fourPoint && (
           <figure className="intake-crop-result">
             <figcaption>{previewLabel}</figcaption>
             <div
@@ -111,7 +277,27 @@ export default function ArtworkCrop({
           </figure>
         )}
       </div>
-      {aspect && (
+      {aspect && fourPoint && (
+        <div className="intake-actions intake-crop-adjust">
+          <button
+            className="intake-secondary"
+            type="button"
+            disabled={!points.length}
+            onClick={() => onChange({ points: points.slice(0, -1) })}
+          >
+            1点戻す
+          </button>
+          <button
+            className="intake-secondary"
+            type="button"
+            disabled={!points.length}
+            onClick={() => onChange({ points: [] })}
+          >
+            四点を選び直す
+          </button>
+        </div>
+      )}
+      {aspect && !fourPoint && (
         <details className="intake-crop-adjust">
           <summary>トリミング範囲を微調整</summary>
           <div className="intake-fields">

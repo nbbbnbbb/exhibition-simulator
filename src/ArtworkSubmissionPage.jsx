@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
+import { cropReady } from './imagePerspective.js';
 import ArtworkIntakeFields, {
   initialIntakeDetails,
   intakeDetails,
@@ -58,7 +59,7 @@ function ArtworkSubmissionPage({ invite }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (sending.current) return;
+    if (sending.current || !cropReady(crop)) return;
     sending.current = true;
     setBusy(true);
     setError('');
@@ -153,7 +154,7 @@ function ArtworkSubmissionPage({ invite }) {
                 {error}
               </p>
             )}
-            <button className="intake-primary" type="submit">
+            <button className="intake-primary" type="submit" disabled={!cropReady(crop)}>
               {busy ? '送信しています…' : '作品を送信'}
             </button>
           </fieldset>
