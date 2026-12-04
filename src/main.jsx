@@ -253,6 +253,93 @@ function Modal({ title, subtitle, onClose, children, wide = false }) {
     </div>
   );
 }
+const ArtworkCard = React.memo(function ArtworkCard({
+  art,
+  count,
+  limit,
+  addProblem,
+  index,
+  current,
+  placing,
+  compact,
+  onEdit,
+  onAdd,
+  onBatch,
+  onContextMenu,
+}) {
+  return (
+    <article
+      className={`art-card ${current ? 'current' : ''}`}
+      onContextMenu={(event) => onContextMenu(event, 'artwork-catalog', art.id)}
+    >
+      {!compact && (
+        <div className="art-thumb">
+          {art.image ? (
+            <img src={art.image} alt={art.title} loading="lazy" />
+          ) : (
+            <div className="no-art-image">
+              <Icon name="image" />
+              画像未登録
+            </div>
+          )}
+          <span>{String(index + 1).padStart(2, '0')}</span>
+        </div>
+      )}
+      <div className="art-card-body">
+        <h3>{art.title}</h3>
+        <p className="art-metadata">
+          {[art.artist, art.year, art.attribute].filter(Boolean).join(' / ')}
+        </p>
+        <p>
+          {art.dimensionStatus && art.dimensionStatus !== 'supplied'
+            ? `${DIMENSION_STATUSES[art.dimensionStatus]} / `
+            : ''}
+          {hasDimensions(art)
+            ? `${format(art.width)} × ${format(art.height)} × ${format(art.depth)} mm`
+            : `実寸未入力 / 厚み ${format(art.depth)} mm`}
+        </p>
+        {!compact && (art.sizeText || art.quantity !== undefined) && (
+          <p className="art-size-source">
+            {art.sizeText}
+            {art.sizeText ? ' / ' : ''}
+            {art.quantity
+              ? `${art.quantity}点${art.notes?.includes('くらい') ? '程度' : ''}`
+              : '点数未定'}
+          </p>
+        )}
+        <div className="card-actions">
+          <span className={count ? 'placed' : ''}>
+            {count} / {limit ?? '数量未定'} 点配置中
+          </span>
+          <button aria-label={`${art.title}を編集`} onClick={() => onEdit(art.id)}>
+            編集
+          </button>
+          <button
+            className="add-button"
+            aria-label={`${art.title}を配置`}
+            disabled={!!addProblem}
+            title={addProblem || '壁に沿ってプレビューし、クリックして1点配置'}
+            aria-pressed={placing}
+            onClick={() => onAdd(art.id)}
+          >
+            <Icon name="plus" size={15} />
+          </button>
+        </div>
+        {limit - count >= 2 && (
+          <button
+            className="batch-add-button"
+            disabled={!!addProblem}
+            aria-label={`${art.title}をまとめて配置`}
+            onClick={() => onBatch(art.id)}
+          >
+            まとめて配置（残り{limit - count}点）
+          </button>
+        )}
+      </div>
+    </article>
+  );
+});
+
 function App() {
   const [history, setHistory] = useState(() => ({
     past: [],
@@ -433,6 +520,35 @@ function App() {
   const p = layout.placements.find((p) => p.id === selected[0]),
     a = project.artworks.find((a) => a.id === p?.artworkId),
     w = ws.find((w) => w.id === p?.wallId);
+  const artworkCards = useMemo(() => {
+    if (libraryTab !== 'artworks') return [];
+    const search = filter.toLowerCase();
+    const placementsByArtwork = new Map();
+    for (const placement of layout.placements) {
+      if (!placementsByArtwork.has(placement.artworkId))
+        placementsByArtwork.set(placement.artworkId, []);
+      placementsByArtwork.get(placement.artworkId).push(placement);
+    }
+    return project.artworks.flatMap((art) => {
+      if (
+        search &&
+        ![art.title, art.artist, ...Object.keys(CATALOG_FIELDS).map((key) => art[key])]
+          .join(' ')
+          .toLowerCase()
+          .includes(search)
+      )
+        return [];
+      const placements = placementsByArtwork.get(art.id) || EMPTY_SELECTION;
+      return [
+        {
+          art,
+          count: placements.length,
+          limit: quantityLimit(art),
+          addProblem: placementProblem(art) || inventoryProblem(art, placements),
+        },
+      ];
+    });
+  }, [libraryTab, filter, layout.placements, project.artworks]);
   const selectedWallIds = new Set(
     layout.placements.filter((q) => selected.includes(q.id)).map((q) => q.wallId),
   );
@@ -1004,17 +1120,22 @@ function App() {
     removePlacements,
     planWindow,
   ]);
-  function addArtwork(artworkId, batch = null) {
-    cancelPartitionPlacement();
-    cancelSteelLine();
-    const art = project.artworks.find((a) => a.id === artworkId);
-    const problem = placementProblem(art) || inventoryProblem(art, layout.placements);
-    if (problem) return tell(problem);
-    setPlacingArtworkId(artworkId);
-    setPlacingArtworkBatch(batch);
-    setPlacementPreview(null);
-    setNotice('');
-  }
+  const editArtwork = useCallback((id) => setModal({ type: 'edit-artwork', id }), []);
+  const batchArtwork = useCallback((id) => setModal({ type: 'batch-artwork', id }), []);
+  const addArtwork = useCallback(
+    (artworkId, batch = null) => {
+      cancelPartitionPlacement();
+      cancelSteelLine();
+      const art = project.artworks.find((a) => a.id === artworkId);
+      const problem = placementProblem(art) || inventoryProblem(art, layout.placements);
+      if (problem) return tell(problem);
+      setPlacingArtworkId(artworkId);
+      setPlacingArtworkBatch(batch);
+      setPlacementPreview(null);
+      setNotice('');
+    },
+    [project.artworks, layout.placements, cancelPartitionPlacement, cancelSteelLine, tell],
+  );
   function commitPlacement(candidate) {
     if (!placingArtworkId) return;
     const ids = Array.from({ length: placingArtworkBatch?.count || 1 }, () => uid());
@@ -1406,94 +1527,23 @@ function App() {
               <div
                 className={`artwork-list ${displaySettings.artworkList === 'compact' ? 'compact' : ''}`}
               >
-                {project.artworks
-                  .filter((a) =>
-                    [a.title, a.artist, ...Object.keys(CATALOG_FIELDS).map((key) => a[key])]
-                      .join(' ')
-                      .toLowerCase()
-                      .includes(filter.toLowerCase()),
-                  )
-                  .map((art, i) => {
-                    const count = layout.placements.filter((p) => p.artworkId === art.id).length;
-                    const addProblem =
-                      placementProblem(art) || inventoryProblem(art, layout.placements);
-                    return (
-                      <article
-                        className={`art-card ${art.id === a?.id ? 'current' : ''}`}
-                        key={art.id}
-                        onContextMenu={(event) => openSidebarMenu(event, 'artwork-catalog', art.id)}
-                      >
-                        {displaySettings.artworkList === 'cards' && (
-                          <div className="art-thumb">
-                            {art.image ? (
-                              <img src={art.image} alt={art.title} loading="lazy" />
-                            ) : (
-                              <div className="no-art-image">
-                                <Icon name="image" />
-                                画像未登録
-                              </div>
-                            )}
-                            <span>{String(i + 1).padStart(2, '0')}</span>
-                          </div>
-                        )}
-                        <div className="art-card-body">
-                          <h3>{art.title}</h3>
-                          <p className="art-metadata">
-                            {[art.artist, art.year, art.attribute].filter(Boolean).join(' / ')}
-                          </p>
-                          <p>
-                            {art.dimensionStatus && art.dimensionStatus !== 'supplied'
-                              ? `${DIMENSION_STATUSES[art.dimensionStatus]} / `
-                              : ''}
-                            {hasDimensions(art)
-                              ? `${format(art.width)} × ${format(art.height)} × ${format(art.depth)} mm`
-                              : `実寸未入力 / 厚み ${format(art.depth)} mm`}
-                          </p>
-                          {displaySettings.artworkList === 'cards' &&
-                            (art.sizeText || art.quantity !== undefined) && (
-                              <p className="art-size-source">
-                                {art.sizeText}
-                                {art.sizeText ? ' / ' : ''}
-                                {art.quantity
-                                  ? `${art.quantity}点${art.notes?.includes('くらい') ? '程度' : ''}`
-                                  : '点数未定'}
-                              </p>
-                            )}
-                          <div className="card-actions">
-                            <span className={count ? 'placed' : ''}>
-                              {count} / {quantityLimit(art) ?? '数量未定'} 点配置中
-                            </span>
-                            <button
-                              aria-label={`${art.title}を編集`}
-                              onClick={() => setModal({ type: 'edit-artwork', id: art.id })}
-                            >
-                              編集
-                            </button>
-                            <button
-                              className="add-button"
-                              aria-label={`${art.title}を配置`}
-                              disabled={!!addProblem}
-                              title={addProblem || '壁に沿ってプレビューし、クリックして1点配置'}
-                              aria-pressed={placingArtworkId === art.id}
-                              onClick={() => addArtwork(art.id)}
-                            >
-                              <Icon name="plus" size={15} />
-                            </button>
-                          </div>
-                          {quantityLimit(art) - count >= 2 && (
-                            <button
-                              className="batch-add-button"
-                              disabled={!!addProblem}
-                              aria-label={`${art.title}をまとめて配置`}
-                              onClick={() => setModal({ type: 'batch-artwork', id: art.id })}
-                            >
-                              まとめて配置（残り{quantityLimit(art) - count}点）
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                {artworkCards.map(({ art, count, limit, addProblem }, index) => (
+                  <ArtworkCard
+                    key={art.id}
+                    art={art}
+                    count={count}
+                    limit={limit}
+                    addProblem={addProblem}
+                    index={index}
+                    current={art.id === a?.id}
+                    placing={placingArtworkId === art.id}
+                    compact={displaySettings.artworkList === 'compact'}
+                    onEdit={editArtwork}
+                    onAdd={addArtwork}
+                    onBatch={batchArtwork}
+                    onContextMenu={openSidebarMenu}
+                  />
+                ))}
                 {!project.artworks.length && (
                   <p className="empty-small">最初の作品を登録してください</p>
                 )}

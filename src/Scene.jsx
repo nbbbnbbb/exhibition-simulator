@@ -16,11 +16,11 @@ import {
 import { clearArtworkLabel, updateArtworkLabels } from './artworkLabels3D.js';
 import { createArtworkOverlayPreview } from './artworkOverlayPreview.js';
 import { pickSceneObject } from './objectPicking.js';
-import { makeSceneObject } from './SceneObjects3D.js';
+import { makeSceneObject, highlightSceneObject } from './SceneObjects3D.js';
 import { validateSceneObject, objectFootprint } from './sceneObjects.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
 import { makeSteelFrame } from './SteelFrames3D.js';
-import { makeSteelLineFace } from './SteelLineFaces3D.js';
+import { makeSteelLineFace, highlightSteelLineFace } from './SteelLineFaces3D.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
 import { validateFrame, frameGeometry } from './steelFrames.js';
 import {
@@ -148,13 +148,10 @@ export const Scene = forwardRef(function Scene(
     displaySettings,
     cutawayRoof,
     eye,
-    selectedSceneObject,
     onSelectSceneObject,
     onSceneObjectMove,
-    selectedSteelFrame,
     onSelectSteelFrame,
     onSteelFrameMove,
-    selectedSteelLineFace,
     onSelectSteelLineFace,
     steelLineTool,
     steelLinePreview,
@@ -206,12 +203,6 @@ export const Scene = forwardRef(function Scene(
     [project, compare],
   );
   const labelKey = JSON.stringify(labelSettings);
-  const geometryDependencies = [
-    geometryKey,
-    selectedSteelFrame,
-    selectedSteelLineFace,
-    selectedSceneObject,
-  ];
   useImperativeHandle(ref, () => ({
     fit() {
       engine.current?.fit();
@@ -599,6 +590,12 @@ export const Scene = forwardRef(function Scene(
       artGroup,
       artworkSurfaces,
       partitionMeshes,
+      objectGroups: new Map(),
+      frameGroups: new Map(),
+      faceGroups: new Map(),
+      highlightedGroups: new Map(),
+      outlinedArtwork: new Set(),
+      hiddenArtwork: new Set(),
       artworkLabelTextures: new Map(),
       artworkOverlayPreview,
       invalidate,
@@ -1730,6 +1727,10 @@ export const Scene = forwardRef(function Scene(
     e.renderer.shadowMap.needsUpdate = true;
     clear(e.world);
     e.partitionMeshes.clear();
+    e.objectGroups.clear();
+    e.frameGroups.clear();
+    e.faceGroups.clear();
+    e.highlightedGroups.clear();
     host.current.dataset.geometryBuilds = String(
       Number(host.current.dataset.geometryBuilds || 0) + 1,
     );
@@ -1737,6 +1738,8 @@ export const Scene = forwardRef(function Scene(
     clear(e.ceiling);
     e.artworkSurfaces.forEach(clearArtworkLabel);
     e.artworkSurfaces.clear();
+    e.outlinedArtwork.clear();
+    e.hiddenArtwork.clear();
     clear(e.artGroup);
     clear(e.ghostGroup);
     const layout = project.layouts.find((l) => l.id === project.activeLayoutId);
@@ -1888,29 +1891,29 @@ export const Scene = forwardRef(function Scene(
       outline.rotation.y = g.rotation;
       e.ghostGroup.add(outline);
     }
-    for (const object of layout.sceneObjects || [])
-      e.world.add(makeSceneObject(object, object.id === selectedSceneObject));
+    for (const object of layout.sceneObjects || []) {
+      const group = makeSceneObject(object);
+      e.objectGroups.set(object.id, group);
+      e.world.add(group);
+    }
     for (const object of compare?.sceneObjects || [])
       e.ghostGroup.add(makeSceneObject(object, false, true));
     host.current.dataset.sceneObjectCount = String(layout.sceneObjects?.length || 0);
     for (const f of layout.steelFrames || []) {
       const group = makeSteelFrame(f, project);
-      if (f.id === selectedSteelFrame)
-        group.traverse((o) => {
-          if (o.userData.steelMember) o.material.emissive.set('#594329');
-        });
+      e.frameGroups.set(f.id, group);
       e.world.add(group);
     }
     for (const f of compare?.steelFrames || []) e.ghostGroup.add(makeSteelFrame(f, project, true));
     const lineFaces = detectSteelLineFaces(layout.steelFrames);
-    for (const face of lineFaces)
-      e.world.add(
-        makeSteelLineFace(
-          face,
-          layout.steelLineMembranes.find((m) => m.faceId === face.id),
-          selectedSteelLineFace === face.id,
-        ),
+    for (const face of lineFaces) {
+      const group = makeSteelLineFace(
+        face,
+        layout.steelLineMembranes.find((m) => m.faceId === face.id),
       );
+      e.faceGroups.set(face.id, group);
+      e.world.add(group);
+    }
     for (const face of detectSteelLineFaces(compare?.steelFrames || []))
       e.ghostGroup.add(makeSteelLineFace(face, null, false, true));
     host.current.dataset.steelLineFaceCount = String(lineFaces.length);
@@ -2102,7 +2105,35 @@ export const Scene = forwardRef(function Scene(
     layout.placements.forEach((p) => artMesh(p));
     const compareWalls = compare ? walls(b, compare.partitions, project.rails) : [];
     compare?.placements.forEach((p) => artMesh(p, true, compareWalls));
-  }, geometryDependencies);
+  }, [geometryKey]);
+  useEffect(() => {
+    const e = engine.current;
+    if (!e) return;
+    const highlights = [
+      [e.objectGroups, selectedSceneObject, highlightSceneObject],
+      [
+        e.frameGroups,
+        selectedSteelFrame,
+        (group, selected) => {
+          for (const child of group.children)
+            if (child.userData.steelMember)
+              child.material.emissive.set(selected ? '#594329' : '#000000');
+        },
+      ],
+      [e.faceGroups, selectedSteelLineFace, highlightSteelLineFace],
+    ];
+    for (const [groups, selected, highlight] of highlights) {
+      const previous = e.highlightedGroups.get(groups);
+      const next = groups.get(selected);
+      if (next === previous) continue;
+      if (previous) highlight(previous, false);
+      if (next) {
+        highlight(next, true);
+        e.highlightedGroups.set(groups, next);
+      } else e.highlightedGroups.delete(groups);
+    }
+    e.invalidate();
+  }, [geometryKey, selectedSceneObject, selectedSteelFrame, selectedSteelLineFace]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2124,18 +2155,22 @@ export const Scene = forwardRef(function Scene(
       }
     }
     e.invalidate();
-  }, [...geometryDependencies, selectedPartitions]);
+  }, [geometryKey, selectedPartitions]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
     const selection = new Set(selected);
     const moving = new Set(movingPlacementIds);
-    for (const [id, surface] of e.artworkSurfaces) {
+    const affected = new Set([...e.outlinedArtwork, ...e.hiddenArtwork, ...selection, ...moving]);
+    let visibilityChanged = false;
+    for (const id of affected) {
+      const surface = e.artworkSurfaces.get(id);
+      if (!surface) continue;
       const { art, group, edge } = surface;
       const visible = !moving.has(id);
       if (group.visible !== visible) {
         group.visible = visible;
-        e.renderer.shadowMap.needsUpdate = true;
+        visibilityChanged = true;
       }
       if (edge && !selection.has(id)) {
         edge.removeFromParent();
@@ -2158,15 +2193,20 @@ export const Scene = forwardRef(function Scene(
         group.add(edge);
       }
     }
-    e.artworkOverlayPreview.invalidate();
-  }, [...geometryDependencies, selected, movingPlacementIds]);
+    e.outlinedArtwork = selection;
+    e.hiddenArtwork = moving;
+    if (visibilityChanged) {
+      e.renderer.shadowMap.needsUpdate = true;
+      e.artworkOverlayPreview.invalidate();
+    }
+  }, [geometryKey, selected, movingPlacementIds]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
     const count = updateArtworkLabels(e.artworkSurfaces, e.artworkLabelTextures, labelSettings);
     e.artworkOverlayPreview.invalidate();
     if (host.current) host.current.dataset.artworkLabelCount = String(count);
-  }, [...geometryDependencies, labelKey]);
+  }, [geometryKey, labelKey]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2428,7 +2468,7 @@ export const Scene = forwardRef(function Scene(
     eye,
     displaySettings,
     showRails,
-    ...geometryDependencies,
+    geometryKey,
     selected,
     labelKey,
     placingPartition,

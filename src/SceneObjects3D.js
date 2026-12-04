@@ -19,7 +19,6 @@ export function makeSceneObject(object, selected = false, ghost = false) {
     opacity: ghost ? 0.2 : object.opacity,
     transparent: ghost || object.opacity < 1,
     depthWrite: !ghost && object.opacity === 1,
-    emissive: selected ? '#282014' : '#000000',
   });
   const add = (geometry, position = [0, 0, 0]) => {
     const mesh = new THREE.Mesh(geometry, material);
@@ -70,14 +69,25 @@ export function makeSceneObject(object, selected = false, ghost = false) {
     geometry.rotateX(-Math.PI / 2);
     add(geometry);
   } else add(new THREE.BoxGeometry(w, h, d), [0, h / 2, 0]);
-  if (selected && !ghost) {
+  if (selected && !ghost) highlightSceneObject(group, true);
+  return group;
+}
+
+export function highlightSceneObject(group, selected) {
+  group.children[0].material.emissive.set(selected ? '#282014' : '#000000');
+  const outline = group.children.find((child) => child.userData.sceneObjectOutline);
+  if (outline) {
+    if (!selected) {
+      outline.removeFromParent();
+      outline.dispose();
+    }
+  } else if (selected) {
+    group.updateWorldMatrix(true, true);
     const helper = new THREE.BoxHelper(group, '#b68246');
-    // BoxHelper is defined in the parent's coordinates; convert it to group-local space.
-    group.updateMatrixWorld(true);
+    // BoxHelper vertices are world coordinates; attach them in group-local space.
     helper.geometry.applyMatrix4(group.matrixWorld.clone().invert());
-    helper.userData.editorOnly = true;
+    helper.userData = { editorOnly: true, sceneObjectOutline: true };
     helper.raycast = () => {};
     group.add(helper);
   }
-  return group;
 }

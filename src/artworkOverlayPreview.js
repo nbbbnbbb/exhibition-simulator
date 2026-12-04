@@ -11,16 +11,19 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
   const edge = new THREE.Vector3();
   const ray = new THREE.Raycaster();
   const hits = [];
+  const visibility = new Map();
   let canvas, ctx;
   let width = 0;
   let height = 0;
   let dirty = true;
   let active = false;
   let painted = [];
+  let lastSelection;
 
   function clear() {
     canvas?.remove();
     painted = [];
+    visibility.clear();
     if (active) {
       for (const { overlay } of surfaces.values()) {
         if (overlay) overlay.visible.value = true;
@@ -35,13 +38,14 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
       if (active) clear();
       return;
     }
-    if (
-      !dirty &&
-      !moving &&
-      lastView.equals(camera.matrixWorld) &&
-      lastProjection.equals(camera.projectionMatrix)
-    )
-      return;
+    const viewChanged =
+      dirty ||
+      moving ||
+      !lastView.equals(camera.matrixWorld) ||
+      !lastProjection.equals(camera.projectionMatrix);
+    if (!viewChanged && lastSelection === selected) return;
+    if (viewChanged) visibility.clear();
+    lastSelection = selected;
     active = true;
     painted = [];
     dirty = false;
@@ -108,17 +112,12 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
     ctx.strokeStyle = '#1c211d';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
-    const blockers = [];
-    for (const group of occluderGroups) {
-      group.traverseVisible((object) => {
-        if (object.isMesh && !object.userData.editorOnly) blockers.push(object);
-      });
-    }
     candidates.sort((a, b) => Number(b.selected) - Number(a.selected) || a.distance - b.distance);
     const metrics = new Map();
     const maxWidth = Math.min(320, width * 0.65);
     const halfHeight = settings.fontSize * 0.7;
     let rays = 0;
+    let blockers;
     function visiblePoint(image) {
       const face = image.geometry.parameters;
       // A beam can cover the centre of a work while the rest of it is visible.
@@ -131,20 +130,32 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
         [-x, 0],
         [x, 0],
       ]) {
-        if (rays++ >= 64) return false;
+        if (rays >= 64) return undefined;
         point.set(localX, localY, 0).applyMatrix4(image.matrixWorld);
         screen.copy(point).project(camera);
         if (Math.abs(screen.x) > 1 || Math.abs(screen.y) > 1 || Math.abs(screen.z) > 1) continue;
+        if (!blockers) {
+          blockers = [];
+          for (const group of occluderGroups)
+            group.traverseVisible((object) => {
+              if (object.isMesh && !object.userData.editorOnly) blockers.push(object);
+            });
+        }
         ray.set(origin, edge.subVectors(point, origin).normalize());
         ray.far = point.distanceTo(origin) - 0.002;
         hits.length = 0;
+        rays++;
         ray.intersectObjects(blockers, false, hits);
-        if (!hits.some(isOpaqueHit)) return true;
+        if (!hits.some(isOpaqueHit))
+          return {
+            x: ((screen.x + 1) * width) / 2,
+            y: ((1 - screen.y) * height) / 2,
+          };
       }
-      return false;
+      return null;
     }
     for (const item of candidates) {
-      if (rays >= 64) break;
+      if (rays >= 64 && !visibility.has(item.id)) continue;
       if (!metrics.has(item.text)) {
         const text = shorten(item.text, ctx, maxWidth);
         metrics.set(item.text, { text, halfWidth: ctx.measureText(text).width / 2 + 5 });
@@ -156,9 +167,14 @@ export function createArtworkOverlayPreview(host, camera, surfaces, occluderGrou
             Math.abs(other.x - x) < other.halfWidth + halfWidth &&
             Math.abs(other.y - y) < other.halfHeight + halfHeight,
         );
-      if (overlaps(item.x, item.y) || !visiblePoint(item.image)) continue;
-      const x = ((screen.x + 1) * width) / 2;
-      const y = ((1 - screen.y) * height) / 2;
+      if (overlaps(item.x, item.y)) continue;
+      if (!visibility.has(item.id)) {
+        const point = visiblePoint(item.image);
+        if (point !== undefined) visibility.set(item.id, point);
+      }
+      const position = visibility.get(item.id);
+      if (!position) continue;
+      const { x, y } = position;
       if (overlaps(x, y)) continue;
       ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);

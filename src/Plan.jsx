@@ -68,21 +68,57 @@ export default function Plan({
     [movingPart, layout.partitions],
   );
   const ws = useMemo(() => walls(b, displayParts, project.rails), [b, displayParts, project.rails]);
+  const wallsById = useMemo(() => new Map(ws.map((wall) => [wall.id, wall])), [ws]);
+  const compareWallsById = useMemo(
+    () =>
+      new Map(
+        (compare ? walls(b, compare.partitions, project.rails) : []).map((wall) => [wall.id, wall]),
+      ),
+    [b, compare, project.rails],
+  );
+  const artworksById = useMemo(
+    () => new Map(project.artworks.map((artwork) => [artwork.id, artwork])),
+    [project.artworks],
+  );
+  const selectedArtworks = useMemo(() => new Set(selected), [selected]);
   const x = b.mainWidth - b.overallWidth;
   const pad = mini ? 1300 : 3300;
   const sw = mini ? 150 : 70;
+  const frameGeometries = useMemo(
+    () =>
+      new Map(
+        [...layout.steelFrames, ...(compare?.steelFrames || [])].map((frame) => [
+          frame,
+          frameGeometry(frame, project),
+        ]),
+      ),
+    [project, compare],
+  );
+  const footprints = useMemo(
+    () =>
+      new Map(
+        [...layout.sceneObjects, ...(compare?.sceneObjects || [])].map((object) => [
+          object,
+          objectFootprint(object),
+        ]),
+      ),
+    [layout.sceneObjects, compare?.sceneObjects],
+  );
+  const faces = useMemo(() => detectSteelLineFaces(layout.steelFrames), [layout.steelFrames]);
+  const compareFaces = useMemo(
+    () => detectSteelLineFaces(compare?.steelFrames || []),
+    [compare?.steelFrames],
+  );
   const [minX, maxX, minZ, maxZ] = useMemo(() => {
     const extentPoints = [
       ...polygon(b),
-      ...[...layout.steelFrames, ...(compare?.steelFrames || [])].flatMap((frame) =>
-        frameGeometry(frame, project).nodes.map(([x, , z]) => [x, z]),
-      ),
-      ...[...layout.sceneObjects, ...(compare?.sceneObjects || [])].flatMap(objectFootprint),
+      ...[...frameGeometries.values()].flatMap(({ nodes }) => nodes.map(([x, , z]) => [x, z])),
+      ...[...footprints.values()].flat(),
     ];
     const xs = extentPoints.map(([x]) => x);
     const zs = extentPoints.map(([, z]) => z);
     return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
-  }, [project, compare]);
+  }, [b, frameGeometries, footprints]);
   const baseWidth = maxX - minX + 2 * pad,
     baseHeight = maxZ - minZ + 2 * pad,
     zoom = viewTransform?.zoom || 1;
@@ -376,7 +412,8 @@ export default function Plan({
     }
   };
   const sceneObject = (object, ghost = false) => {
-    const points = objectFootprint(object)
+    const points = footprints
+      .get(object)
       .map((p) => p.join(','))
       .join(' ');
     const thin =
@@ -455,13 +492,13 @@ export default function Plan({
     </text>
   );
   const art = (p, ghost = false) => {
-    const a = project.artworks.find((a) => a.id === p.artworkId),
-      w = (ghost ? walls(b, compare.partitions, project.rails) : ws).find((w) => w.id === p.wallId);
+    const a = artworksById.get(p.artworkId),
+      w = (ghost ? compareWallsById : wallsById).get(p.wallId);
     if (!a || !w) return null;
     const px = w.start.x + w.tangent.x * p.s,
       pz = w.start.z + w.tangent.z * p.s;
     const thick = mini ? 380 : 210;
-    const selectedArt = selected.includes(p.id);
+    const selectedArt = selectedArtworks.has(p.id);
     const labelRows = ghost ? null : labelRowsByArtwork?.get(a.id);
     const labelFontSize = 330;
     const labelLineHeight = (labelFontSize * (labelSettings?.lineHeight || 150)) / 100;
@@ -607,7 +644,7 @@ export default function Plan({
     );
   };
   const steel = (f, ghost = false) => {
-    const { shape, nodes } = frameGeometry(f, project),
+    const { shape, nodes } = frameGeometries.get(f),
       color = ghost ? '#ab7cba' : selectedSteelFrame === f.id ? '#b68246' : '#637e88';
     return (
       <g
@@ -903,11 +940,8 @@ export default function Plan({
       )}
       {compare?.partitions.map((p) => part(p, true))}
       {displayParts.map((p) => part(p))}
-      {compare &&
-        detectSteelLineFaces(compare.steelFrames || []).map((face) =>
-          lineFace(face, compare, true),
-        )}
-      {detectSteelLineFaces(layout.steelFrames).map((face) => lineFace(face, layout))}
+      {compare && compareFaces.map((face) => lineFace(face, compare, true))}
+      {faces.map((face) => lineFace(face, layout))}
       {compare?.steelFrames?.map((f) => steel(f, true))}
       {layout.steelFrames?.map((f) => steel(f))}
       {compare?.sceneObjects?.map((o) => sceneObject(o, true))}
