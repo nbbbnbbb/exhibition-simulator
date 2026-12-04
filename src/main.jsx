@@ -7,6 +7,7 @@ import PlanWindow, { usePlanWindow } from './PlanWindow.jsx';
 import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
 import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
+import ArtworkCrop, { FULL_IMAGE } from './ArtworkCrop.jsx';
 import CloudProjects from './CloudProjects.jsx';
 import { cloudURL, parseCloudURL, readCloudProject } from './cloudStorage.js';
 import PackingFields from './PackingFields.jsx';
@@ -69,10 +70,16 @@ import {
   fitPartition,
   partitionGeometry,
 } from './domain.js';
-import { readProject, saveProject, readImage, download } from './storage.js';
+import {
+  readProject,
+  saveProject,
+  readImage,
+  validateImageFile,
+  cropSavedImage,
+  download,
+} from './storage.js';
 import {
   newArtworkBatch,
-  movedPlacement,
   movedPlacements,
   assertInventoryChange,
   placementImage,
@@ -428,6 +435,7 @@ function App() {
     setPartitionPreview(null);
   }, []);
   const [selectedSteelLineFace, setSelectedSteelLineFace] = useState(null);
+  const [groupMoveEnabled, setGroupMoveEnabled] = useState(true);
   const [selected, setSelected] = useState(['p-1']),
     [mode, setMode] = useState('orbit'),
     [inspectorTab, setInspectorTab] = useState('placement'),
@@ -565,7 +573,6 @@ function App() {
       .filter((q) => selected.includes(q.id))
       .map((q) => wallSurfaceId(wallsById.get(q.wallId))),
   );
-  const groupSelected = selected.length > 1 && selectedWallIds.size === 1;
   const issues = useMemo(() => layoutIssues(project), [project]);
   const labelSettings = project.artworkLabels;
   const placingArt = project.artworks.find((art) => art.id === placingArtworkId);
@@ -1004,15 +1011,6 @@ function App() {
     onSelectSceneObject: selectSceneObject,
     onSceneObjectMove: changeSceneObject,
   };
-  const move = useCallback(
-    (id, changes) =>
-      update((d) => {
-        const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-        const p = l.placements.find((p) => p.id === id);
-        if (p) Object.assign(p, movedPlacement(d, id, changes));
-      }),
-    [],
-  );
   const removePlacements = useCallback(
     (ids) => {
       if (!ids.length) return;
@@ -1407,6 +1405,18 @@ function App() {
     }
     fileImport.current.value = '';
   }
+  const groupMoveControl = selected.length > 1 && (
+    <label className="check-label">
+      <input
+        type="checkbox"
+        checked={groupMoveEnabled}
+        onChange={(e) => setGroupMoveEnabled(e.target.checked)}
+      />
+      全体を移動
+    </label>
+  );
+  const changeArtworkPosition = (changes) =>
+    moveGroup(p.id, changes, groupMoveEnabled ? selected : [p.id]);
   const planProps = {
     ...objectControls,
     project,
@@ -1415,6 +1425,7 @@ function App() {
     onSelect: select,
     onObjectContextMenu: openObjectMenu,
     onMoveGroup: moveGroup,
+    groupMoveEnabled,
     camera: mode === 'walk' ? camera : null,
     showDimensions: dimensions,
     selectedPartitions,
@@ -1785,6 +1796,7 @@ function App() {
               <Icon name="popout" size={15} />
               平面図を別窓で
             </button>
+            {groupMoveControl}
             <button className="building-chip" onClick={() => setModal('building')}>
               <span className="status-dot" />
               建築・寸法データ
@@ -1914,7 +1926,9 @@ function App() {
               </div>
             ) : (
               (movingArt ||
-                (groupSelected &&
+                (groupMoveEnabled &&
+                  selected.length > 1 &&
+                  selectedWallIds.size === 1 &&
                   !placingArtworkId &&
                   !placingPartition &&
                   !drawingSteelLines)) && (
@@ -1973,6 +1987,7 @@ function App() {
                 onSelect={select}
                 onObjectContextMenu={openObjectMenu}
                 onMoveGroup={moveGroup}
+                groupMoveEnabled={groupMoveEnabled}
                 onNotice={tell}
                 onCamera={setCamera}
                 placingArtworkId={placingArtworkId}
@@ -2376,11 +2391,7 @@ function App() {
                   <select
                     aria-label="配置する壁面"
                     value={mountingSurface.id}
-                    onChange={(e) =>
-                      groupSelected
-                        ? moveGroup(p.id, { wallId: e.target.value }, selected)
-                        : move(p.id, { wallId: e.target.value })
-                    }
+                    onChange={(e) => changeArtworkPosition({ wallId: e.target.value })}
                   >
                     {ws
                       .filter((w) => w.hangable && wallSurfaceId(w) === w.id)
@@ -2409,7 +2420,7 @@ function App() {
                   min={0}
                   max={150000}
                   onChange={(s) =>
-                    move(p.id, { wallId: mountingSurface.id, s: s + mountingSpan.start })
+                    changeArtworkPosition({ wallId: mountingSurface.id, s: s + mountingSpan.start })
                   }
                 />
                 <NumberField
@@ -2417,7 +2428,7 @@ function App() {
                   testId="position-bottom"
                   value={p.bottom}
                   max={20000}
-                  onChange={(bottom) => move(p.id, { bottom })}
+                  onChange={(bottom) => changeArtworkPosition({ bottom })}
                 />
                 <div className="center-height">
                   <span>作品中心の高さ</span>
@@ -2549,6 +2560,7 @@ function App() {
               onObjectContextMenu: (target) =>
                 openObjectMenu(target ? { ...target, ownerDocument: planWindow.document } : null),
             }}
+            groupMoveControl={groupMoveControl}
             onUndo={undo}
             onRedo={redo}
             canUndo={!!history.past.length}
@@ -3120,18 +3132,60 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
   const [busy, setBusy] = useState(false),
     [confirmDelete, setConfirmDelete] = useState(false),
     [error, setError] = useState('');
+  const [imageEdit, setImageEdit] = useState(null);
+  const [crop, setCrop] = useState(FULL_IMAGE);
+  const [imageReady, setImageReady] = useState(false);
+  const [imageError, setImageError] = useState('');
   const input = useRef();
+  const saving = useRef(false);
   const edit = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
-  async function imageFile(file) {
-    if (!file) return;
-    setBusy(true);
+  const objectURL = imageEdit?.file ? imageEdit.src : '';
+  useEffect(() => {
+    if (objectURL) return () => URL.revokeObjectURL(objectURL);
+  }, [objectURL]);
+
+  function editImage(source) {
+    setImageEdit(source);
+    setCrop(FULL_IMAGE);
+    setImageReady(false);
+    setImageError('');
+  }
+
+  function imageFile(file) {
+    if (!file || saving.current) return;
     try {
-      const image = await readImage(file);
-      setDraft((d) => ({ ...d, image, title: d.title || file.name.replace(/\.[^.]+$/, '') }));
-      setError('');
+      validateImageFile(file);
+      editImage({ file, src: URL.createObjectURL(file) });
     } catch (err) {
-      setError(err.message);
+      setImageError(err.message);
+    }
+  }
+
+  async function saveArtwork() {
+    if (saving.current || (imageEdit && !imageReady)) return;
+    const title = draft.title.trim();
+    if (!title) {
+      setError('作品名を入力してください');
+      return;
+    }
+    const prepared = { ...draft, title };
+    const wholeImage = Object.keys(FULL_IMAGE).every((edge) => crop[edge] === FULL_IMAGE[edge]);
+    if (!imageEdit || (!imageEdit.file && wholeImage)) {
+      onSave(prepared);
+      return;
+    }
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      prepared.image = imageEdit.file
+        ? await readImage(imageEdit.file, { crop })
+        : await cropSavedImage(imageEdit.src, crop);
+      onSave(prepared);
+    } catch {
+      setError('作品画像を処理できませんでした。別の画像を選ぶか、範囲を調整してください');
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -3139,36 +3193,85 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
     <Modal
       title={art ? '作品を編集' : '作品を登録'}
       subtitle="画像・実寸が未確定でも保存できます。配置用の外寸は1点あたり、額・支持体を含めてmmで入力してください。"
-      onClose={onClose}
+      onClose={() => {
+        if (!saving.current) onClose();
+      }}
     >
-      <div className="artwork-form">
-        <button
-          className={`upload-zone ${draft.image ? 'has-image' : ''}`}
-          onClick={() => input.current.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            imageFile(e.dataTransfer.files[0]);
-          }}
-        >
-          {draft.image ? (
-            <img src={draft.image} alt="作品画像プレビュー" />
-          ) : (
-            <>
-              <Icon name="image" size={34} />
-              <strong>{busy ? '画像を処理中…' : '画像をドロップ、または選択'}</strong>
-              <small>JPEG / PNG / WebP · 最大30 MB · 任意</small>
-            </>
-          )}
-          <span>{draft.image ? '画像を変更' : ''}</span>
-        </button>
+      <fieldset className="artwork-form" disabled={busy}>
+        {imageEdit ? (
+          <>
+            <ArtworkCrop
+              key={imageEdit.src}
+              src={imageEdit.src}
+              crop={crop}
+              onChange={setCrop}
+              previewLabel="保存プレビュー"
+              previewAlt="作品画像プレビュー"
+              onImageLoad={() => {
+                setImageReady(true);
+                if (imageEdit.file) {
+                  const title = imageEdit.file.name.replace(/\.[^.]+$/, '').slice(0, 300);
+                  setDraft((current) => (current.title ? current : { ...current, title }));
+                }
+              }}
+              onImageError={() => {
+                editImage(null);
+                setImageError('作品画像を開けませんでした。別の画像を選んでください');
+              }}
+            />
+            <div className="artwork-image-actions">
+              <Button icon="upload" onClick={() => input.current.click()}>
+                別の画像を選ぶ
+              </Button>
+              <Button onClick={() => editImage(null)}>画像の変更を取り消す</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              className={`upload-zone ${draft.image ? 'has-image' : ''}`}
+              onClick={() => input.current.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                imageFile(e.dataTransfer.files[0]);
+              }}
+            >
+              {draft.image ? (
+                <img src={draft.image} alt="作品画像プレビュー" />
+              ) : (
+                <>
+                  <Icon name="image" size={34} />
+                  <strong>画像をドロップ、または選択</strong>
+                  <small>JPEG / PNG / WebP · 最大30 MB · 任意</small>
+                </>
+              )}
+              <span>{draft.image ? '画像を変更' : ''}</span>
+            </button>
+            {draft.image && (
+              <div className="artwork-image-actions">
+                <Button icon="fit" onClick={() => editImage({ src: draft.image })}>
+                  画像をトリミング
+                </Button>
+              </div>
+            )}
+          </>
+        )}
         <input
           type="file"
           ref={input}
           accept="image/jpeg,image/png,image/webp"
           hidden
-          onChange={(e) => imageFile(e.target.files[0])}
+          onChange={(e) => {
+            imageFile(e.currentTarget.files[0]);
+            e.currentTarget.value = '';
+          }}
         />
+        {imageError && (
+          <p className="form-error" role="alert">
+            {imageError}
+          </p>
+        )}
         <label className="text-field">
           作品名
           <input
@@ -3302,11 +3405,12 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
             {error}
           </p>
         )}
-      </div>
+      </fieldset>
       <div className="modal-footer">
         {art ? (
           <button
             className="text-danger"
+            disabled={busy}
             onClick={() => (confirmDelete ? onDelete(art.id) : setConfirmDelete(true))}
           >
             {confirmDelete ? '全プランから作品を削除する' : '作品を削除'}
@@ -3316,17 +3420,11 @@ function ArtworkModal({ art, onClose, onSave, onDelete, tell }) {
         )}
         <Button
           className="primary"
-          disabled={busy}
-          onClick={() => {
-            if (!draft.title.trim()) {
-              setError('作品名を入力してください');
-              return;
-            }
-            onSave({ ...draft, title: draft.title.trim() });
-          }}
+          disabled={busy || Boolean(imageEdit && !imageReady)}
+          onClick={saveArtwork}
         >
           {' '}
-          {art ? '変更を保存' : 'ライブラリに登録'}
+          {busy ? '画像を処理中…' : art ? '変更を保存' : 'ライブラリに登録'}
           <Icon name="check" size={16} />
         </Button>
       </div>

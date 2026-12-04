@@ -18,6 +18,7 @@ export default function Plan({
   onSelect,
   onObjectContextMenu,
   onMoveGroup,
+  groupMoveEnabled,
   camera,
   showDimensions = true,
   mini = false,
@@ -258,8 +259,10 @@ export default function Plan({
       onSelect(p.id, multi);
       return;
     }
+    e.preventDefault();
     const wasSelected = selected.includes(p.id);
-    const ids = wasSelected ? [...selected] : multi ? [...selected, p.id] : [p.id];
+    const ids = groupMoveEnabled && wasSelected ? [...selected] : [p.id];
+    if (groupMoveEnabled && multi && !wasSelected) ids.unshift(...selected);
     if (!wasSelected && !multi) onSelect(p.id);
     const w = ws.find((w) => w.id === p.wallId);
     const start = point(e);

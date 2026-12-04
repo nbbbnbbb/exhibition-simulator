@@ -139,6 +139,7 @@ body:has(.intake-page) {
   gap: 12px;
 }
 .intake-crop-frame {
+  align-self: start;
   width: fit-content;
   max-width: 100%;
   position: relative;

@@ -119,6 +119,7 @@ export const Scene = forwardRef(function Scene(
     onSelect,
     onObjectContextMenu,
     onMoveGroup,
+    groupMoveEnabled,
     onNotice,
     onCamera,
     placingArtworkId,
@@ -169,6 +170,7 @@ export const Scene = forwardRef(function Scene(
     onSelect,
     onObjectContextMenu,
     onMoveGroup,
+    groupMoveEnabled,
     onNotice,
     onCamera,
     placingArtworkId,
@@ -1088,7 +1090,8 @@ export const Scene = forwardRef(function Scene(
           return;
         }
         const wasSelected = c.selected.includes(id);
-        const ids = wasSelected ? [...c.selected] : multi ? [...c.selected, id] : [id];
+        const ids = c.groupMoveEnabled && wasSelected ? [...c.selected] : [id];
+        if (c.groupMoveEnabled && multi && !wasSelected) ids.unshift(...c.selected);
         if (!wasSelected && !multi) c.onSelect(id);
         const plane = new THREE.Plane(
           new THREE.Vector3(w.normal.x, 0, w.normal.z),

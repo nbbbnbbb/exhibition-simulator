@@ -71,7 +71,15 @@ const INITIAL_VIEW = { zoom: 1, x: 0, y: 0 };
 const objectSelector =
   '.plan-art, .plan-partition, .plan-steel-frame, .plan-scene-object, [data-steel-line-face-id]';
 
-export default function PlanWindow({ popup, planProps, onUndo, onRedo, canUndo, canRedo }) {
+export default function PlanWindow({
+  popup,
+  planProps,
+  groupMoveControl,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
+}) {
   const [view, setView] = useState(INITIAL_VIEW);
   const [panMode, setPanMode] = useState(false);
   const [panning, setPanning] = useState(false);
@@ -192,6 +200,7 @@ export default function PlanWindow({ popup, planProps, onUndo, onRedo, canUndo, 
         >
           パン
         </button>
+        {groupMoveControl}
         <div className="toolbar-spacer" />
         <button className="button" disabled={!canUndo} onClick={onUndo}>
           元に戻す
@@ -256,7 +265,7 @@ export default function PlanWindow({ popup, planProps, onUndo, onRedo, canUndo, 
             ? planProps.placementPreview?.message ||
               `${planProps.movingPlacementIds.length}点を移動中 · 離して確定 · Escで中止`
             : planProps.selected.length > 1
-              ? `${planProps.selected.length}点を選択中 · 選択中の作品をドラッグしてまとめて移動`
+              ? `${planProps.selected.length}点を選択中 · ${planProps.groupMoveEnabled ? '選択中の作品をまとめて移動' : 'つかんだ作品だけを移動'}`
               : 'ホイールでズーム · 背景ドラッグ / Space＋ドラッグでパン'}
         <span>メイン画面と連動</span>
       </footer>
