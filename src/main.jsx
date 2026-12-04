@@ -65,7 +65,6 @@ import {
 import { readProject, saveProject, readImage, download } from './storage.js';
 import {
   newArtworkBatch,
-  movedPlacement,
   movedPlacements,
   assertInventoryChange,
   placementImage,
@@ -420,6 +419,7 @@ function App() {
     setPartitionPreview(null);
   }, []);
   const [selectedSteelLineFace, setSelectedSteelLineFace] = useState(null);
+  const [groupMoveEnabled, setGroupMoveEnabled] = useState(true);
   const [selected, setSelected] = useState(['p-1']),
     [mode, setMode] = useState('orbit'),
     [inspectorTab, setInspectorTab] = useState('placement'),
@@ -552,7 +552,6 @@ function App() {
   const selectedWallIds = new Set(
     layout.placements.filter((q) => selected.includes(q.id)).map((q) => q.wallId),
   );
-  const groupSelected = selected.length > 1 && selectedWallIds.size === 1;
   const issues = useMemo(() => layoutIssues(project), [project]);
   const labelSettings = project.artworkLabels;
   const placingArt = project.artworks.find((art) => art.id === placingArtworkId);
@@ -991,15 +990,6 @@ function App() {
     onSelectSceneObject: selectSceneObject,
     onSceneObjectMove: changeSceneObject,
   };
-  const move = useCallback(
-    (id, changes) =>
-      update((d) => {
-        const l = d.layouts.find((l) => l.id === d.activeLayoutId);
-        const p = l.placements.find((p) => p.id === id);
-        if (p) Object.assign(p, movedPlacement(d, id, changes));
-      }),
-    [],
-  );
   const removePlacements = useCallback(
     (ids) => {
       if (!ids.length) return;
@@ -1370,6 +1360,18 @@ function App() {
     }
     fileImport.current.value = '';
   }
+  const groupMoveControl = selected.length > 1 && (
+    <label className="check-label">
+      <input
+        type="checkbox"
+        checked={groupMoveEnabled}
+        onChange={(e) => setGroupMoveEnabled(e.target.checked)}
+      />
+      全体を移動
+    </label>
+  );
+  const changeArtworkPosition = (changes) =>
+    moveGroup(p.id, changes, groupMoveEnabled ? selected : [p.id]);
   const planProps = {
     ...objectControls,
     project,
@@ -1378,6 +1380,7 @@ function App() {
     onSelect: select,
     onObjectContextMenu: openObjectMenu,
     onMoveGroup: moveGroup,
+    groupMoveEnabled,
     camera: mode === 'walk' ? camera : null,
     showDimensions: dimensions,
     selectedPartitions,
@@ -1748,6 +1751,7 @@ function App() {
               <Icon name="popout" size={15} />
               平面図を別窓で
             </button>
+            {groupMoveControl}
             <button className="building-chip" onClick={() => setModal('building')}>
               <span className="status-dot" />
               建築・寸法データ
@@ -1877,7 +1881,9 @@ function App() {
               </div>
             ) : (
               (movingArt ||
-                (groupSelected &&
+                (groupMoveEnabled &&
+                  selected.length > 1 &&
+                  selectedWallIds.size === 1 &&
                   !placingArtworkId &&
                   !placingPartition &&
                   !drawingSteelLines)) && (
@@ -1936,6 +1942,7 @@ function App() {
                 onSelect={select}
                 onObjectContextMenu={openObjectMenu}
                 onMoveGroup={moveGroup}
+                groupMoveEnabled={groupMoveEnabled}
                 onNotice={tell}
                 onCamera={setCamera}
                 placingArtworkId={placingArtworkId}
@@ -2339,11 +2346,7 @@ function App() {
                   <select
                     aria-label="配置する壁面"
                     value={p.wallId}
-                    onChange={(e) =>
-                      groupSelected
-                        ? moveGroup(p.id, { wallId: e.target.value }, selected)
-                        : move(p.id, { wallId: e.target.value })
-                    }
+                    onChange={(e) => changeArtworkPosition({ wallId: e.target.value })}
                   >
                     {ws
                       .filter((w) => w.hangable)
@@ -2368,14 +2371,14 @@ function App() {
                   value={p.s}
                   min={0}
                   max={150000}
-                  onChange={(s) => move(p.id, { s })}
+                  onChange={(s) => changeArtworkPosition({ s })}
                 />
                 <NumberField
                   label="床から作品下端"
                   testId="position-bottom"
                   value={p.bottom}
                   max={20000}
-                  onChange={(bottom) => move(p.id, { bottom })}
+                  onChange={(bottom) => changeArtworkPosition({ bottom })}
                 />
                 <div className="center-height">
                   <span>作品中心の高さ</span>
@@ -2507,6 +2510,7 @@ function App() {
               onObjectContextMenu: (target) =>
                 openObjectMenu(target ? { ...target, ownerDocument: planWindow.document } : null),
             }}
+            groupMoveControl={groupMoveControl}
             onUndo={undo}
             onRedo={redo}
             canUndo={!!history.past.length}
