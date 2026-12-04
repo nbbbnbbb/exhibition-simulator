@@ -70,23 +70,44 @@ const stats = () =>
     const { uploads, textures } = window.labelRenderingStats;
     return { uploads, textures: textures.size };
   });
-const drawsPerFrame = () =>
+const idleDraws = () =>
   page.evaluate(async () => {
     const stats = window.labelRenderingStats;
-    const samples = [];
-    let previous = stats.draws;
-    for (let i = 0; i < 8; i++) {
-      await new Promise(requestAnimationFrame);
-      samples.push(stats.draws - previous);
-      previous = stats.draws;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const before = stats.draws;
+    for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+    return stats.draws - before;
+  });
+const drawsPerFrame = () =>
+  page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const before = window.labelRenderingStats.draws;
+    const click = HTMLAnchorElement.prototype.click;
+    try {
+      // Exercise the PNG action's synchronous render with a stationary camera.
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download !== 'MA-view.png') click.call(this);
+      };
+      document.querySelector('[aria-label="3D画像を保存"]').click();
+    } finally {
+      HTMLAnchorElement.prototype.click = click;
     }
-    return samples.slice(2).sort((a, b) => a - b)[3];
+    return window.labelRenderingStats.draws - before;
   });
 
 try {
   const response = await page.goto(url);
   assert.equal(response.status(), 200);
   await page.locator('.save-status.saved').waitFor();
+  assert.ok(await drawsPerFrame(), 'a stationary scene can still render for PNG export');
+  assert.equal(await idleDraws(), 0, 'a stationary 3D scene must stop drawing');
+  await page.locator('.view-modes').getByRole('button', { name: '平面', exact: true }).click();
+  await canvas.waitFor({ state: 'hidden' });
+  assert.equal(await idleDraws(), 0, 'the hidden 3D scene must stop drawing');
+  await page.locator('.view-modes').getByRole('button', { name: '並べる', exact: true }).click();
+  await canvas.waitFor();
   await pointOnPlan(page, 105, 6000, true);
   await button('作品を正面から確認').click();
   await button('3D').click();

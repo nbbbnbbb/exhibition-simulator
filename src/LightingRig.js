@@ -60,13 +60,37 @@ export class LightingRig {
     this.indirect = new THREE.HemisphereLight('#ffffff', '#ffffff', 0);
     this.indirect.name = 'Approximate floor and wall reflection';
     this.group.add(this.indirect);
-    this.spots = this.fixtures.spots.map((f) => {
-      const bracket = new THREE.Mesh(
-        new THREE.BoxGeometry(0.045, 0.13, 0.045),
-        new THREE.MeshStandardMaterial({ color: '#d4d7cd', roughness: 0.7 }),
+    const spotCount = this.fixtures.spots.length;
+    const brackets = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.045, 0.13, 0.045),
+      new THREE.MeshStandardMaterial({ color: '#d4d7cd', roughness: 0.7 }),
+      spotCount,
+    );
+    const housings = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.07, 0.07, 0.19, 12),
+      new THREE.MeshStandardMaterial({ color: '#a9ae9e', roughness: 0.7 }),
+      spotCount,
+    );
+    this.spotLensMaterial = new THREE.MeshStandardMaterial({
+      color: '#f0f0e8',
+      emissive: '#ffffff',
+      emissiveIntensity: 0,
+    });
+    const lenses = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(0.057, 16),
+      this.spotLensMaterial,
+      spotCount,
+    );
+    const matrix = new THREE.Matrix4();
+    const rotation = new THREE.Quaternion();
+    const down = new THREE.Vector3(0, -1, 0);
+    const front = new THREE.Vector3(0, 0, 1);
+    const scale = new THREE.Vector3(1, 1, 1);
+    this.spots = this.fixtures.spots.map((f, i) => {
+      brackets.setMatrixAt(
+        i,
+        matrix.makeTranslation(f.mountPoint.x, f.mountPoint.y - 0.065, f.mountPoint.z),
       );
-      bracket.position.set(f.mountPoint.x, f.mountPoint.y - 0.065, f.mountPoint.z);
-      this.group.add(bracket);
       const light = new THREE.SpotLight('#ffffff', 0, 0, Math.PI / 6, 0.4, 2);
       light.name = 'Spot ' + f.id;
       light.position.copy(vector(f.position));
@@ -78,34 +102,25 @@ export class LightingRig {
       light.shadow.normalBias = 0.006;
       light.shadow.bias = -0.00005;
       this.group.add(light, light.target);
-      const housing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.07, 0.07, 0.19, 12),
-        new THREE.MeshStandardMaterial({ color: '#a9ae9e', roughness: 0.7 }),
+      const direction = vector(f.target).sub(light.position).normalize();
+      housings.setMatrixAt(
+        i,
+        matrix.compose(light.position, rotation.setFromUnitVectors(down, direction), scale),
       );
-      housing.position.copy(light.position);
-      housing.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, -1, 0),
-        vector(f.target).sub(light.position).normalize(),
+      lenses.setMatrixAt(
+        i,
+        matrix.compose(
+          light.position.clone().addScaledVector(direction, 0.099),
+          rotation.setFromUnitVectors(front, direction),
+          scale,
+        ),
       );
-      this.group.add(housing);
-      const lens = new THREE.Mesh(
-        new THREE.CircleGeometry(0.057, 16),
-        new THREE.MeshStandardMaterial({
-          color: '#f0f0e8',
-          emissive: '#ffffff',
-          emissiveIntensity: 0,
-        }),
-      );
-      lens.position
-        .copy(light.position)
-        .addScaledVector(vector(f.target).sub(light.position).normalize(), 0.099);
-      lens.quaternion.setFromUnitVectors(
-        new THREE.Vector3(0, 0, 1),
-        vector(f.target).sub(light.position).normalize(),
-      );
-      this.group.add(lens);
-      return { light, lens };
+      return light;
     });
+    for (const mesh of [brackets, housings, lenses]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      this.group.add(mesh);
+    }
     for (const track of this.fixtures.tracks) {
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(track.width / 1000, track.depth / 1000, (track.z2 - track.z1) / 1000),
@@ -218,16 +233,17 @@ export class LightingRig {
     this.sun.color.copy(color(sun.altitude < 15 ? 3600 : 5200));
     this.sun.intensity = sun.normalLux;
     this.sun.shadow.radius = 0.25 + l.sunSoftness * 8;
-    this.spots.forEach(({ light, lens }, i) => {
-      light.color.copy(color(l.spotKelvin));
+    const spotColor = color(l.spotKelvin);
+    this.spots.forEach((light, i) => {
+      light.color.copy(spotColor);
       light.intensity = spotCandela(l, this.fixtures.spots[i]);
       light.angle = THREE.MathUtils.degToRad(l.spotAngle / 2);
       light.penumbra = l.spotSoftness;
       light.shadow.radius = 0.5 + l.spotSoftness * 3;
-      lens.material.emissive.copy(light.color);
-      lens.material.emissiveIntensity =
-        l.spots && l.spotLux > 0 ? Math.min(200, l.spotLux * 0.5) : 0;
     });
+    this.spotLensMaterial.emissive.copy(spotColor);
+    this.spotLensMaterial.emissiveIntensity =
+      l.spots && l.spotLux > 0 ? Math.min(200, l.spotLux * 0.5) : 0;
     const luminance = railLuminance(l, b, this.fixtures);
     this.rails.forEach(({ light, mesh }) => {
       light.color.copy(color(l.railKelvin));
@@ -280,6 +296,7 @@ export class LightingRig {
   }
   dispose() {
     this.group.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
       o.geometry?.dispose();
       o.material?.dispose();
       o.shadow?.map?.dispose();
