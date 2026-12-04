@@ -249,12 +249,14 @@ try {
   assert.ok(widths.some((width) => width >= 44 && width <= 47));
   assert.ok(widths.includes(80));
   assert.deepEqual(withImages.artworks, seed.artworks);
+  // The plan paints the upper piece last when both pieces share a floor position.
+  const visibleCopy = copies.at(-1);
   await page
-    .locator(`.plan-panel [data-placement-id="${copies[0].id}"]`)
+    .locator(`.plan-panel [data-placement-id="${visibleCopy.id}"]`)
     .click({ button: 'right' });
   await menu().getByRole('menuitem', { name: '作品情報を表示' }).click();
   const assigned = page.getByRole('dialog', { name: '作品情報' });
-  assert.equal(await assigned.locator('img').getAttribute('src'), copies[0].image);
+  assert.equal(await assigned.locator('img').getAttribute('src'), visibleCopy.image);
   await assigned.getByRole('button', { name: '閉じる', exact: true }).first().click();
   await undo();
   await waitProject(
@@ -514,6 +516,7 @@ try {
   );
 
   await page.getByRole('button', { name: /^作品 \d/ }).click();
+  await page.getByRole('checkbox', { name: '全体を移動', exact: true }).uncheck();
   await original().click();
   const mountedArtwork = page.locator('.plan-panel .plan-art[data-placement-id="p-child"]');
   await mountedArtwork.click({ modifiers: ['Shift'] });
