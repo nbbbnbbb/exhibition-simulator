@@ -1,3 +1,5 @@
+import { perspectiveCanvas } from './imagePerspective.js';
+
 const DB = 'ma-exhibition-v1';
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -48,6 +50,7 @@ export function validateImageFile(file) {
 }
 
 function drawImageCrop(image, sourceWidth, sourceHeight, crop) {
+  if (crop?.points) return perspectiveCanvas(image, sourceWidth, sourceHeight, crop.points);
   const x = crop ? Math.min(sourceWidth - 1, Math.round((sourceWidth * crop.left) / 100)) : 0;
   const y = crop ? Math.min(sourceHeight - 1, Math.round((sourceHeight * crop.top) / 100)) : 0;
   const right = crop ? Math.round((sourceWidth * crop.right) / 100) : sourceWidth;

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { createProject } from '../src/domain.js';
-import { placeOnPlan } from './placement-test-helpers.mjs';
+import { placeOnPlan, selectCropPoints } from './placement-test-helpers.mjs';
 import {
   suppliedArtworks,
   legacySuppliedArtworks,
@@ -298,11 +298,26 @@ try {
   const secondSample = await imageSample(secondCrop);
   assert.deepEqual(secondSample.size, [80, 40]);
   assert.ok(secondSample.rgb[2] > 220 && secondSample.rgb[1] < 20);
+  await openCrop();
+  await selectCropPoints(page, [
+    [0.2, 0.15],
+    [0.85, 0.2],
+    [0.8, 0.85],
+    [0.15, 0.8],
+  ]);
+  await page.getByRole('img', { name: '作品画像プレビュー', exact: true }).waitFor();
+  await page.getByRole('button', { name: '変更を保存', exact: true }).click();
+  await waitSaved((p) => cropArt(p)?.image !== secondCrop);
+  const corrected = cropArt(await stored()).image;
+  const correctedSample = await imageSample(corrected);
+  assert.ok(correctedSample.size[0] >= 51 && correctedSample.size[0] <= 53);
+  assert.ok(correctedSample.size[1] >= 25 && correctedSample.size[1] <= 28);
+  assert.ok(correctedSample.rgb[2] > 220);
   await page.reload({ waitUntil: 'networkidle' });
   await page.getByRole('button', { name: `${cropTitle}を編集`, exact: true }).click();
   assert.equal(
     await page.getByAltText('作品画像プレビュー', { exact: true }).getAttribute('src'),
-    secondCrop,
+    corrected,
   );
   await close();
   await openList();
@@ -330,7 +345,7 @@ try {
       'undo',
       'deletion persists',
       'project export',
-      'crop new artwork, cancel and recrop a saved image, persist after reload',
+      'rectangle crop, four-point correction of a saved image, cancel and persist after reload',
       'mobile overflow',
     ],
     browserErrors: errors,

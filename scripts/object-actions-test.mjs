@@ -8,7 +8,12 @@ import { newSceneObject } from '../src/sceneObjects.js';
 import { newSteelFrame } from '../src/steelFrames.js';
 import { newSteelLine } from '../src/steelLinePlacement.js';
 import { detectSteelLineFaces } from '../src/steelLineFaces.js';
-import { pointOnPlan, storedProject, waitProject } from './placement-test-helpers.mjs';
+import {
+  pointOnPlan,
+  selectCropPoints,
+  storedProject,
+  waitProject,
+} from './placement-test-helpers.mjs';
 
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
@@ -195,10 +200,10 @@ try {
   for (const [index, color] of ['red', 'blue'].entries()) {
     const data = await page.evaluate((color) => {
       const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 12;
+      canvas.width = canvas.height = 80;
       const context = canvas.getContext('2d');
       context.fillStyle = color;
-      context.fillRect(0, 0, 12, 12);
+      context.fillRect(0, 0, 80, 80);
       return canvas.toDataURL('image/png').split(',')[1];
     }, color);
     await files.nth(index + 2).setInputFiles({
@@ -208,6 +213,19 @@ try {
     });
     await images.getByRole('button', { name: 'ライブラリの画像に戻す' }).nth(index).waitFor();
   }
+  await images
+    .locator('.placement-image-row')
+    .nth(2)
+    .getByRole('button', { name: /画像をトリミング/ })
+    .click();
+  await selectCropPoints(page, [
+    [0.2, 0.2],
+    [0.82, 0.24],
+    [0.76, 0.8],
+    [0.24, 0.76],
+  ]);
+  await images.getByRole('img', { name: '割り当てる作品画像' }).waitFor();
+  await images.getByRole('button', { name: 'この画像を適用' }).click();
   await images.getByRole('button', { name: '画像の割り当てを保存' }).click();
   const withImages = await waitProject(
     page,
@@ -216,6 +234,20 @@ try {
   const copies = layout(withImages).placements.filter((p) => p.image);
   assert.equal(new Set(copies.map((p) => p.image)).size, 2);
   assert.ok(copies.every((p) => p.artworkId === added[0].artworkId));
+  const widths = await page.evaluate(
+    async (sources) =>
+      Promise.all(
+        sources.map(async (src) => {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          return image.naturalWidth;
+        }),
+      ),
+    copies.map((p) => p.image),
+  );
+  assert.ok(widths.some((width) => width >= 44 && width <= 47));
+  assert.ok(widths.includes(80));
   assert.deepEqual(withImages.artworks, seed.artworks);
   await page
     .locator(`.plan-panel [data-placement-id="${copies[0].id}"]`)

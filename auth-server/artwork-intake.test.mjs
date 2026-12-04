@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { build, preview } from 'vite';
 import { artworkIntakeHandler } from './artwork-intake.mjs';
+import { selectCropPoints } from '../scripts/placement-test-helpers.mjs';
 
 const origin = 'http://127.0.0.1:5173';
 const token = 'ghu_artwork_test';
@@ -142,13 +143,17 @@ try {
     .toBuffer();
   await input.setInputFiles({ name: 'two-colors.png', mimeType: 'image/png', buffer: image });
   await guest.getByAltText('送信するトリミング後の画像').waitFor();
-  const crop = guest.locator('.intake-crop-frame');
-  await crop.scrollIntoViewIfNeeded();
-  const box = await crop.boundingBox();
-  await guest.mouse.move(box.x + box.width / 2, box.y + 0.2);
-  await guest.mouse.down();
-  await guest.mouse.move(box.x + box.width - 0.2, box.y + box.height - 0.2, { steps: 6 });
-  await guest.mouse.up();
+  await selectCropPoints(
+    guest,
+    [
+      [0.6, 0.1],
+      [0.95, 0.15],
+      [0.9, 0.9],
+      [0.55, 0.95],
+    ],
+    true,
+  );
+  await guest.getByRole('img', { name: '送信するトリミング後の画像' }).waitFor();
   const posted = guest.waitForRequest(
     (req) =>
       req.method() === 'POST' &&
@@ -179,9 +184,11 @@ try {
   const pixels = await sharp(Buffer.from(savedImage.image.split(',')[1], 'base64'))
     .raw()
     .toBuffer({ resolveWithObject: true });
-  assert.equal(pixels.info.width, 80);
-  assert.equal(pixels.info.height, 80);
-  const middle = (40 * 80 + 40) * 3;
+  assert.ok(pixels.info.width >= 55 && pixels.info.width <= 57);
+  assert.ok(pixels.info.height >= 63 && pixels.info.height <= 66);
+  const middle =
+    (Math.floor(pixels.info.height / 2) * pixels.info.width + Math.floor(pixels.info.width / 2)) *
+    3;
   assert.ok(pixels.data[middle + 2] > 220 && pixels.data[middle] < 20);
 
   await admin.getByRole('button', { name: '一覧を更新' }).click();
@@ -226,7 +233,7 @@ try {
   await openInbox();
   await admin.getByRole('heading', { name: '未確認の投稿（0件）' }).waitFor();
   console.log(
-    'Artwork intake: anonymous crop, private review, safe retry, stop/rotate, and persisted import passed.',
+    'Artwork intake: mobile four-point correction, private review, safe retry, stop/rotate, and persisted import passed.',
   );
 } finally {
   await browser?.close();
