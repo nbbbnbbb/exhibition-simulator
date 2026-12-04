@@ -15,7 +15,7 @@ import {
 } from './artworkPlacement.js';
 import { clearArtworkLabel, updateArtworkLabels } from './artworkLabels3D.js';
 import { createArtworkOverlayPreview } from './artworkOverlayPreview.js';
-import { pickContextObject } from './objectPicking.js';
+import { pickSceneObject } from './objectPicking.js';
 import { makeSceneObject } from './SceneObjects3D.js';
 import { validateSceneObject, objectFootprint } from './sceneObjects.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
@@ -548,7 +548,8 @@ export const Scene = forwardRef(function Scene(
     const pointer = new THREE.Vector2();
     const keys = new Set();
     let drag = null;
-    let looking = false;
+    let lookPointer = null;
+    let planeHandlePointer = null;
     let yaw = 0,
       pitch = 0;
     let last = performance.now();
@@ -733,7 +734,10 @@ export const Scene = forwardRef(function Scene(
     const resize = new ResizeObserver(() => {
       const r = host.current?.getBoundingClientRect();
       if (r) artworkOverlayPreview.resize(r.width, r.height);
-      if (!r || !r.width || !r.height) return;
+      if (!r?.width || !r.height) {
+        e.cancelObjectDrag();
+        return;
+      }
       renderer.setSize(r.width, r.height);
       camera.aspect = r.width / r.height;
       camera.updateProjectionMatrix();
@@ -745,6 +749,7 @@ export const Scene = forwardRef(function Scene(
         ((ev.clientX - r.left) / r.width) * 2 - 1,
         (-(ev.clientY - r.top) / r.height) * 2 + 1,
       );
+      camera.updateWorldMatrix(true, false);
       ray.setFromCamera(pointer, camera);
     }
     function pointerPreview(ev) {
@@ -901,30 +906,55 @@ export const Scene = forwardRef(function Scene(
         pointerPreview(e.lastPointer);
     };
     controls.addEventListener('change', cameraChange);
-    function contextObject(ev) {
-      if (current.current.steelLineTool) return null;
+    function pickObject(ev, select = false) {
+      const c = current.current;
       cast(ev);
-      const target = pickContextObject(
-        ray.intersectObjects(world.children, true),
-        ray.intersectObjects(
-          artGroup.children.filter((g) => g.visible),
-          true,
-        ),
+      world.updateMatrixWorld(true);
+      ceiling.updateMatrixWorld(true);
+      artGroup.updateMatrixWorld(true);
+      const target = pickSceneObject(
+        ray.intersectObjects([world, ceiling], true),
+        ray.intersectObject(artGroup, true),
+        { select, walk: c.mode === 'walk' },
       );
-      return target ? { ...target, x: ev.clientX, y: ev.clientY } : null;
+      if (target?.type === 'artwork') return target;
+      const labelId = artworkOverlayPreview.pick(ev.clientX, ev.clientY);
+      if (labelId && artworkSurfaces.get(labelId)?.group.visible)
+        return { type: 'artwork', id: labelId };
+      return target;
     }
     function contextMenu(ev) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      current.current.onObjectContextMenu?.(contextObject(ev));
+      e.cancelObjectDrag();
+      const target = pickObject(ev);
+      if (!target) {
+        current.current.onObjectContextMenu?.(null);
+        return;
+      }
+      const { type, id, faceIndex } = target;
+      current.current.onObjectContextMenu?.({ type, id, faceIndex, x: ev.clientX, y: ev.clientY });
+    }
+    function startDrag(ev, data) {
+      drag = { ...data, pointerId: ev.pointerId };
+      controls.enabled = false;
+      renderer.domElement.setPointerCapture(ev.pointerId);
+      ev.stopImmediatePropagation();
     }
     function down(ev) {
-      if (ev.button === 2 && contextObject(ev)) {
+      if (ev.button === 2 && pickObject(ev)) {
         ev.stopImmediatePropagation();
         ev.preventDefault();
         return;
       }
-      if (ev.button !== 0) return;
+      if (
+        ev.button !== 0 ||
+        !ev.isPrimary ||
+        drag ||
+        lookPointer !== null ||
+        planeHandlePointer !== null
+      )
+        return;
       const c = current.current;
       if (c.placingPartition) {
         ev.stopImmediatePropagation();
@@ -944,7 +974,10 @@ export const Scene = forwardRef(function Scene(
         // Refresh picking after a camera jump, including clicks without a preceding hover.
         planeHandles.updateMatrixWorld(true);
         planeControls.pointerHover({ x: pointer.x, y: pointer.y, button: ev.button });
-        if (planeControls.axis !== null) return;
+        if (planeControls.axis !== null) {
+          planeHandlePointer = ev.pointerId;
+          return;
+        }
         const hit = ray.intersectObject(workPlaneSurface)[0];
         if (!hit) return;
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
@@ -952,11 +985,8 @@ export const Scene = forwardRef(function Scene(
             hit.point,
           ),
           start = hit.point.clone();
-        drag = { type: 'workplane', plane, start, origin: workPlaneGroup.position.clone() };
-        controls.enabled = false;
+        startDrag(ev, { type: 'workplane', plane, start, origin: workPlaneGroup.position.clone() });
         host.current.dataset.steelWorkplaneDragging = 'true';
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        ev.stopImmediatePropagation();
         ev.preventDefault();
         return;
       }
@@ -977,94 +1007,53 @@ export const Scene = forwardRef(function Scene(
         else if (preview?.message) c.onNotice(preview.message);
         return;
       }
-      cast(ev);
-      const hit = ray
-        .intersectObjects(
-          artGroup.children.filter((g) => g.visible),
-          true,
-        )
-        .find((h) => h.object.userData.placementId);
-      const worldHits = ray.intersectObjects(world.children, true);
-      const sceneTarget = pickContextObject(
-        worldHits,
-        ray.intersectObjects(
-          artGroup.children.filter((g) => g.visible),
-          true,
-        ),
-      );
-      if (c.mode !== 'walk' && sceneTarget?.type === 'scene-object') {
-        const object = c.project.layouts
-          .find((l) => l.id === c.project.activeLayoutId)
-          .sceneObjects.find((o) => o.id === sceneTarget.id);
-        const sceneHit = worldHits.find((h) => h.object.userData.sceneObjectId === object.id);
-        c.onSelectSceneObject?.(object.id);
-        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -sceneHit.point.y);
-        const start = new THREE.Vector3();
-        if (!ray.ray.intersectPlane(plane, start)) return;
-        drag = { type: 'scene-object', id: object.id, p: object, plane, start, next: object };
-        controls.enabled = false;
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        ev.stopImmediatePropagation();
-        return;
-      }
-      const wallHit = ray
-        .intersectObjects(world.children, true)
-        .find((h) => h.object.userData.partitionId);
-      const occluder = ray.intersectObjects(world.children, true).find((h) => {
-        const material = h.object.material;
-        return (
-          material &&
-          material.colorWrite !== false &&
-          (!material.transparent || material.opacity >= 0.95)
+      const target = pickObject(ev, true);
+      const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId);
+      if (
+        target?.type === 'scene-object' ||
+        target?.type === 'steel-frame' ||
+        target?.type === 'steel-membrane'
+      ) {
+        const sceneObject = target.type === 'scene-object';
+        const object = (sceneObject ? layout.sceneObjects : layout.steelFrames).find(
+          (item) => item.id === target.id,
         );
-      });
-      const steelHit = ray
-        .intersectObjects(world.children, true)
-        .find((h) => h.object.userData.steelFrameId);
-      const faceHit = ray
-        .intersectObjects(world.children, true)
-        .find((h) => h.object.userData.steelLineFaceId);
-      if (
-        c.mode !== 'walk' &&
-        faceHit &&
-        (!occluder || faceHit.distance <= occluder.distance + 0.002) &&
-        (!steelHit || faceHit.distance < steelHit.distance - 0.08) &&
-        (!hit || faceHit.distance < hit.distance)
-      ) {
-        c.onSelectSteelLineFace?.(faceHit.object.userData.steelLineFaceId);
+        if (!object) return;
+        (sceneObject ? c.onSelectSceneObject : c.onSelectSteelFrame)?.(object.id);
         ev.stopImmediatePropagation();
-        return;
-      }
-      if (
-        c.mode !== 'walk' &&
-        steelHit &&
-        (!occluder || steelHit.distance <= occluder.distance + 0.08) &&
-        (!hit || steelHit.distance < hit.distance)
-      ) {
-        const f = c.project.layouts
-          .find((l) => l.id === c.project.activeLayoutId)
-          .steelFrames.find((f) => f.id === steelHit.object.userData.steelFrameId);
-        c.onSelectSteelFrame?.(f.id);
-        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -steelHit.point.y);
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -target.hit.point.y);
         const start = new THREE.Vector3();
-        if (!ray.ray.intersectPlane(plane, start)) return;
-        drag = { type: 'steel', id: f.id, p: f, plane, start, next: f };
-        controls.enabled = false;
-        renderer.domElement.setPointerCapture(ev.pointerId);
+        if (ray.ray.intersectPlane(plane, start))
+          startDrag(ev, {
+            type: sceneObject ? 'scene-object' : 'steel',
+            id: object.id,
+            p: object,
+            plane,
+            start,
+            next: object,
+          });
+        return;
+      }
+      if (target?.type === 'steel-line-face') {
+        c.onSelectSteelLineFace?.(target.id);
         ev.stopImmediatePropagation();
         return;
       }
-      if (hit && (!occluder || hit.distance <= occluder.distance + 0.002)) {
-        const id = hit.object.userData.placementId;
-        const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId);
-        const p = layout.placements.find((p) => p.id === id);
-        const w = walls(
-          c.project.building,
-          c.project.layouts.find((l) => l.id === c.project.activeLayoutId).partitions,
-          c.project.rails,
-        ).find((w) => w.id === p.wallId);
-        const a = c.project.artworks.find((a) => a.id === p.artworkId);
+      if (target?.type === 'artwork') {
+        const { id, hit } = target;
+        const p = layout.placements.find((placement) => placement.id === id);
+        if (!p) return;
+        const w = walls(c.project.building, layout.partitions, c.project.rails).find(
+          (wall) => wall.id === p.wallId,
+        );
+        const a = c.project.artworks.find((art) => art.id === p.artworkId);
+        if (!w || !a) return;
         const multi = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+        if (!hit || hit.object.userData.artworkLabel) {
+          c.onSelect(id, multi);
+          ev.stopImmediatePropagation();
+          return;
+        }
         const wasSelected = c.selected.includes(id);
         const ids = wasSelected ? [...c.selected] : multi ? [...c.selected, id] : [id];
         if (!wasSelected && !multi) c.onSelect(id);
@@ -1073,7 +1062,7 @@ export const Scene = forwardRef(function Scene(
           -(w.normal.x * m(w.start.x) + w.normal.z * m(w.start.z)),
         );
         const grab = ray.ray.intersectPlane(plane, new THREE.Vector3()) || hit.point;
-        drag = {
+        startDrag(ev, {
           type: 'artwork',
           id,
           ids,
@@ -1087,41 +1076,41 @@ export const Scene = forwardRef(function Scene(
             (grab.z * 1000 - w.start.z - w.tangent.z * p.s) * w.normal.x,
           grabY: grab.y * 1000 - p.bottom - a.height / 2,
           started: false,
-        };
-        controls.enabled = false;
+        });
+      } else if (c.mode === 'walk') {
+        lookPointer = ev.pointerId;
         renderer.domElement.setPointerCapture(ev.pointerId);
-        ev.stopImmediatePropagation();
-      } else {
-        if (c.mode === 'walk') {
-          looking = true;
-          renderer.domElement.setPointerCapture(ev.pointerId);
-          renderer.domElement.focus();
-          return;
-        }
-        if (!wallHit || (occluder && wallHit.distance > occluder.distance + 0.002)) return;
-        const layout = c.project.layouts.find((l) => l.id === c.project.activeLayoutId),
-          p = layout.partitions.find((p) => p.id === wallHit.object.userData.partitionId);
+        renderer.domElement.focus();
+      } else if (target?.type === 'partition') {
+        const p = layout.partitions.find((partition) => partition.id === target.id);
+        if (!p) return;
         c.onSelectPartition(p.id);
+        const { point } = target.hit;
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
           Math.abs(ray.ray.direction.y) < 0.1
             ? camera.getWorldDirection(new THREE.Vector3())
             : new THREE.Vector3(0, 1, 0),
-          wallHit.point,
+          point,
         );
-        drag = {
+        startDrag(ev, {
           type: 'partition',
           id: p.id,
           p,
           plane,
-          start: wallHit.point,
+          start: point,
           startClient: { x: ev.clientX, y: ev.clientY },
-        };
-        controls.enabled = false;
-        renderer.domElement.setPointerCapture(ev.pointerId);
-        ev.stopImmediatePropagation();
+        });
       }
     }
     function move(ev) {
+      const activePointer = drag?.pointerId ?? lookPointer ?? planeHandlePointer;
+      if (activePointer !== null) {
+        if (ev.pointerId !== activePointer) return;
+        if (!(ev.buttons & 1)) {
+          e.cancelObjectDrag();
+          return;
+        }
+      }
       if (current.current.placingPartition) {
         partitionPointer(ev);
         return;
@@ -1130,7 +1119,7 @@ export const Scene = forwardRef(function Scene(
         cast(ev);
         const point = new THREE.Vector3();
         if (!ray.ray.intersectPlane(drag.plane, point)) return;
-        const step = ev.altKey || current.current.steelLineTool.snap === false ? 1 : 10,
+        const step = ev.altKey || current.current.steelLineTool?.snap === false ? 1 : 10,
           position = drag.origin.clone().add(point.sub(drag.start));
         positionWorkplane(position.toArray().map((v) => Math.round((v * 1000) / step) * step));
         return;
@@ -1150,7 +1139,7 @@ export const Scene = forwardRef(function Scene(
         pointerPreview(ev);
         return;
       }
-      if (looking) {
+      if (lookPointer !== null) {
         yaw -= ev.movementX * 0.003;
         pitch = THREE.MathUtils.clamp(pitch - ev.movementY * 0.003, -1.25, 1.25);
         return;
@@ -1250,13 +1239,21 @@ export const Scene = forwardRef(function Scene(
       return result;
     }
     function up(ev) {
-      looking = false;
-      if (drag) {
-        const d = drag;
-        if (d.type === 'artwork' && d.started && ev?.type === 'pointerup') pointerPreview(ev);
-        drag = null;
+      if (ev && planeHandlePointer === ev.pointerId) {
+        if (ev.type !== 'pointerup') e.cancelObjectDrag();
+        planeHandlePointer = null;
+      }
+      const pointerId = drag?.pointerId ?? lookPointer;
+      if (pointerId === null || (ev && ev.pointerId !== pointerId)) return;
+      lookPointer = null;
+      const d = drag;
+      if (d?.type === 'artwork' && d.started && ev?.type === 'pointerup') pointerPreview(ev);
+      drag = null;
+      if (renderer.domElement.hasPointerCapture(pointerId))
+        renderer.domElement.releasePointerCapture(pointerId);
+      if (d) {
         artworkOverlayPreview.invalidate();
-        controls.enabled = true;
+        controls.enabled = current.current.mode !== 'walk' && !planeControls.dragging;
         if (d.type === 'workplane') {
           if (ev?.type !== 'pointerup') {
             workPlaneGroup.position.copy(d.origin);
@@ -1307,7 +1304,11 @@ export const Scene = forwardRef(function Scene(
       if (drag?.type === 'artwork') up();
     };
     e.cancelObjectDrag = () => {
-      if (drag) up();
+      up();
+      const pointerId = planeHandlePointer;
+      planeHandlePointer = null;
+      if (pointerId !== null && renderer.domElement.hasPointerCapture(pointerId))
+        renderer.domElement.releasePointerCapture(pointerId);
       if (planeControls.dragging) {
         e.cancelingPlane = true;
         planeControls.reset();
@@ -1327,6 +1328,7 @@ export const Scene = forwardRef(function Scene(
     }
     const keydown = (ev) => {
       if (
+        ev.defaultPrevented ||
         ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName) ||
         ev.target.isContentEditable
       )
@@ -1352,19 +1354,22 @@ export const Scene = forwardRef(function Scene(
     const keyup = (ev) => keys.delete(ev.code);
     const blur = () => {
       keys.clear();
-      looking = false;
       e.cancelObjectDrag();
+    };
+    const visibilityChange = () => {
+      if (document.hidden) blur();
     };
     renderer.domElement.addEventListener('pointerdown', down, true);
     renderer.domElement.addEventListener('contextmenu', contextMenu, true);
     renderer.domElement.addEventListener('pointermove', move);
     renderer.domElement.addEventListener('pointerup', up);
     renderer.domElement.addEventListener('pointercancel', up);
-    renderer.domElement.addEventListener('lostpointercapture', e.cancelObjectDrag);
+    renderer.domElement.addEventListener('lostpointercapture', up);
     renderer.domElement.addEventListener('pointerleave', leave);
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', visibilityChange);
     // Controller rays intersect the floor; releasing a trigger teleports the floor-level rig.
     const teleportMarker = new THREE.Mesh(
       new THREE.RingGeometry(0.16, 0.22, 40),
@@ -1607,12 +1612,13 @@ export const Scene = forwardRef(function Scene(
       renderer.domElement.removeEventListener('pointermove', move);
       renderer.domElement.removeEventListener('pointerup', up);
       renderer.domElement.removeEventListener('pointercancel', up);
-      renderer.domElement.removeEventListener('lostpointercapture', e.cancelObjectDrag);
+      renderer.domElement.removeEventListener('lostpointercapture', up);
       renderer.domElement.removeEventListener('pointerleave', leave);
       controls.removeEventListener('change', cameraChange);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', blur);
+      document.removeEventListener('visibilitychange', visibilityChange);
       controls.dispose();
       scene.remove(planeHandles);
       planeControls.dispose();
@@ -1635,6 +1641,9 @@ export const Scene = forwardRef(function Scene(
       engine.current = null;
     };
   }, []);
+  useEffect(() => {
+    engine.current?.cancelObjectDrag();
+  }, [project.activeLayoutId, mode, placingArtworkId, placingPartition, steelLineTool?.phase]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;

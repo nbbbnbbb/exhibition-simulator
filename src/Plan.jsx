@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo } from 'react';
+import { useRef, useEffect, useMemo, useCallback } from 'react';
 import { walls, polygon, format, partitionGeometry } from './domain.js';
 import {
   previewArtworkAddition,
@@ -85,31 +85,58 @@ export default function Plan({
     zoom = viewTransform?.zoom || 1;
   const viewWidth = baseWidth / zoom,
     viewHeight = baseHeight / zoom;
+  const cancelDrag = useCallback(() => {
+    const d = drag.current;
+    const steel = steelDrag.current;
+    drag.current = null;
+    steelDrag.current = null;
+    for (const gesture of [d, steel]) {
+      if (gesture?.element.hasPointerCapture(gesture.pointerId))
+        gesture.element.releasePointerCapture(gesture.pointerId);
+    }
+    if (steel) steel.element.removeAttribute('transform');
+    if (d?.type === 'partition') onPartitionPreview?.(null);
+    else if (d) onMoveEnd?.();
+  }, [onMoveEnd, onPartitionPreview]);
   useEffect(() => {
-    const ownerWindow = svg.current.ownerDocument.defaultView;
-    const cancel = () => {
-      if (steelDrag.current) {
-        steelDrag.current.element.removeAttribute('transform');
-        steelDrag.current = null;
-      }
-      if (drag.current) {
-        const d = drag.current;
-        drag.current = null;
-        if (d.type === 'partition') onPartitionPreview?.(null);
-        else onMoveEnd?.();
-      }
-    };
+    const ownerDocument = svg.current.ownerDocument;
+    const ownerWindow = ownerDocument.defaultView;
     const key = (event) => {
-      if (event.code === 'Escape') cancel();
+      if (event.code === 'Escape') cancelDrag();
+    };
+    const visibility = () => {
+      if (ownerDocument.hidden) cancelDrag();
     };
     ownerWindow.addEventListener('keydown', key);
-    ownerWindow.addEventListener('blur', cancel);
+    ownerWindow.addEventListener('blur', cancelDrag);
+    ownerDocument.addEventListener('visibilitychange', visibility);
     return () => {
       ownerWindow.removeEventListener('keydown', key);
-      ownerWindow.removeEventListener('blur', cancel);
-      cancel();
+      ownerWindow.removeEventListener('blur', cancelDrag);
+      ownerDocument.removeEventListener('visibilitychange', visibility);
+      cancelDrag();
     };
-  }, [onMoveEnd, onPartitionPreview]);
+  }, [cancelDrag, layout.id]);
+  const artworkAtPointer = (e) => {
+    const group = e.target.closest('[data-placement-id]');
+    if (!group || !svg.current.contains(group)) return null;
+    let target = e.target;
+    // A label or expanded hit area may overlap a neighbouring work's visible stroke.
+    if (!target.hasAttribute('data-artwork-stroke'))
+      target =
+        svg.current.ownerDocument
+          .elementsFromPoint(e.clientX, e.clientY)
+          .find(
+            (element) =>
+              element.hasAttribute('data-artwork-stroke') && svg.current.contains(element),
+          ) || target;
+    return {
+      placement: layout.placements.find(
+        (p) => p.id === target.closest('[data-placement-id]').dataset.placementId,
+      ),
+      label: !!target.closest('.plan-artwork-label'),
+    };
+  };
   const point = (e) => {
     const p = svg.current.createSVGPoint();
     p.x = e.clientX;
@@ -184,11 +211,11 @@ export default function Plan({
     onPartitionPreview?.(result);
     return result;
   };
-  const down = (e, p) => {
-    if (e.button !== 0) return;
+  const down = (e, p, label) => {
+    if (e.button !== 0 || !e.isPrimary || drag.current || steelDrag.current) return;
     e.stopPropagation();
     const multi = e.shiftKey || e.ctrlKey || e.metaKey;
-    if (mini) {
+    if (mini || label) {
       onSelect(p.id, multi);
       return;
     }
@@ -198,6 +225,8 @@ export default function Plan({
     const w = ws.find((w) => w.id === p.wallId);
     const start = point(e);
     drag.current = {
+      pointerId: e.pointerId,
+      element: e.currentTarget,
       p,
       ids,
       multi,
@@ -211,11 +240,13 @@ export default function Plan({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const downPart = (e, p) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || drag.current || steelDrag.current) return;
     e.stopPropagation();
     onSelectPartition(p.id);
     if (mini) return;
     drag.current = {
+      pointerId: e.pointerId,
+      element: e.currentTarget,
       type: 'partition',
       p,
       w: partitionGeometry(p, project.rails),
@@ -225,17 +256,24 @@ export default function Plan({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const steelDown = (e, f, type = 'steel') => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || drag.current || steelDrag.current) return;
     e.stopPropagation();
     if (type === 'scene-object') onSelectSceneObject?.(f.id);
     else onSelectSteelFrame?.(f.id);
     if (mini) return;
-    steelDrag.current = { f, type, start: point(e), element: e.currentTarget };
+    steelDrag.current = {
+      f,
+      type,
+      start: point(e),
+      element: e.currentTarget,
+      pointerId: e.pointerId,
+    };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const steelMove = (e) => {
     const d = steelDrag.current;
-    if (!d) return;
+    if (d?.pointerId !== e.pointerId) return;
+    if (!(e.buttons & 1)) return cancelDrag();
     e.stopPropagation();
     const pos = point(e),
       step = e.altKey ? 1 : 10;
@@ -253,8 +291,8 @@ export default function Plan({
   };
   const steelUp = (e) => {
     const d = steelDrag.current;
+    if (d?.pointerId !== e.pointerId) return;
     steelDrag.current = null;
-    if (!d) return;
     e.stopPropagation();
     d.element.removeAttribute('transform');
     if (e.type === 'pointerup' && d.next && (d.next.x !== d.f.x || d.next.z !== d.f.z))
@@ -265,7 +303,8 @@ export default function Plan({
   };
   const move = (e) => {
     const d = drag.current;
-    if (!d) return;
+    if (d?.pointerId !== e.pointerId) return;
+    if (!(e.buttons & 1)) return cancelDrag();
     if (!d.started) {
       if (Math.hypot(e.clientX - d.startClient.x, e.clientY - d.startClient.y) < 3) return;
       d.started = true;
@@ -307,7 +346,7 @@ export default function Plan({
   };
   const up = (e) => {
     const d = drag.current;
-    if (!d) return;
+    if (d?.pointerId !== e.pointerId) return;
     if (d.type !== 'partition' && d.started && e.type === 'pointerup') pointerPreview(e);
     drag.current = null;
     if (d.type === 'partition') {
@@ -342,7 +381,8 @@ export default function Plan({
     return (
       <g
         key={object.id}
-        data-scene-object-id={object.id}
+        data-scene-object-id={ghost ? undefined : object.id}
+        pointerEvents={ghost ? 'none' : undefined}
         className="plan-scene-object"
         opacity={ghost ? 0.3 : 1}
         onPointerDown={ghost ? undefined : (e) => steelDown(e, object, 'scene-object')}
@@ -443,22 +483,9 @@ export default function Plan({
         className={ghost ? 'ghost-art' : 'plan-art'}
         opacity={!ghost && movingPlacementIds.includes(p.id) ? 0.15 : undefined}
         pointerEvents={ghost ? 'none' : undefined}
-        onPointerDown={ghost ? undefined : (e) => down(e, p)}
-        onContextMenu={
-          ghost
-            ? undefined
-            : (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onObjectContextMenu?.({ type: 'artwork', id: p.id, x: e.clientX, y: e.clientY });
-              }
-        }
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
       >
         <line
+          data-artwork-stroke={ghost ? undefined : ''}
           x1={px - (w.tangent.x * a.width) / 2 + (w.normal.x * thick) / 2}
           y1={pz - (w.tangent.z * a.width) / 2 + (w.normal.z * thick) / 2}
           x2={px + (w.tangent.x * a.width) / 2 + (w.normal.x * thick) / 2}
@@ -545,10 +572,6 @@ export default function Plan({
                 onObjectContextMenu?.({ type: 'partition', id: p.id, x: e.clientX, y: e.clientY });
               }
         }
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onLostPointerCapture={up}
       >
         <polygon
           points={coords}
@@ -585,6 +608,7 @@ export default function Plan({
         key={`${ghost ? 'ghost-' : ''}${f.id}`}
         className="plan-steel-frame"
         data-steel-frame-id={ghost ? undefined : f.id}
+        pointerEvents={ghost ? 'none' : undefined}
         onPointerDown={ghost ? undefined : (e) => steelDown(e, f)}
         onContextMenu={
           ghost
@@ -671,6 +695,7 @@ export default function Plan({
       <path
         key={`${ghost ? 'ghost-' : ''}${face.id}`}
         data-steel-line-face-id={ghost ? undefined : face.id}
+        pointerEvents={ghost ? 'none' : undefined}
         d={path}
         fillRule="evenodd"
         fill={ghost ? 'none' : membrane?.color || '#a4bdaf'}
@@ -727,12 +752,14 @@ export default function Plan({
           pointerPartitionPreview(e);
           return;
         }
-        if (!placingArtworkId || mini) return;
-        e.stopPropagation();
-        pointerPreview(e);
+        if (placingArtworkId && !mini) {
+          e.stopPropagation();
+          pointerPreview(e);
+        }
       }}
       onPointerDownCapture={(e) => {
-        if (placingPartition && !mini && e.button === 0) {
+        if (e.button !== 0 || !e.isPrimary) return;
+        if (placingPartition && !mini) {
           e.stopPropagation();
           e.preventDefault();
           const result = pointerPartitionPreview(e);
@@ -740,11 +767,32 @@ export default function Plan({
           else onNotice?.(result.message);
           return;
         }
-        if (!placingArtworkId || mini || e.button !== 0) return;
+        if (!placingArtworkId || mini) {
+          const artwork = artworkAtPointer(e);
+          if (artwork?.placement) down(e, artwork.placement, artwork.label);
+          return;
+        }
         e.stopPropagation();
         e.preventDefault();
         const result = pointerPreview(e);
         if (result?.valid) onPlace?.(result.anchor || result.placement);
+      }}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onLostPointerCapture={up}
+      onContextMenuCapture={(e) => {
+        const artwork = artworkAtPointer(e);
+        if (!artwork?.placement) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDrag();
+        onObjectContextMenu?.({
+          type: 'artwork',
+          id: artwork.placement.id,
+          x: e.clientX,
+          y: e.clientY,
+        });
       }}
       onPointerLeave={() => {
         if (placingPartition && !mini) onPartitionPreview?.(null);
@@ -892,7 +940,7 @@ export default function Plan({
           );
         })}
       {camera && (
-        <g>
+        <g pointerEvents="none">
           <circle
             cx={camera.x}
             cy={camera.z}
@@ -913,7 +961,7 @@ export default function Plan({
         </g>
       )}
       {!mini && (
-        <g className="plan-north">
+        <g className="plan-north" pointerEvents="none">
           <path
             d={`M${x - 1400} 2200v-1500l-250 400m250-400l250 400`}
             fill="none"
