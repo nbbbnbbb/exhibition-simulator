@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import { Scene } from './Scene.jsx';
 import Plan from './Plan.jsx';
 import PlanWindow, { usePlanWindow } from './PlanWindow.jsx';
+import DimensionPanel from './DimensionPanel.jsx';
+import { activeDimensionList, dimensionLength } from './dimensionLines.js';
 import LightingPanel from './LightingPanel.jsx';
 import ArtworkCatalog from './ArtworkCatalog.jsx';
 import ArtworkIntakeInbox from './ArtworkIntakeInbox.jsx';
@@ -525,6 +527,25 @@ function App() {
     queue = useRef(Promise.resolve());
   const layout = project.layouts.find((l) => l.id === project.activeLayoutId),
     compare = project.layouts.find((l) => l.id === compareId && l.id !== layout.id);
+  const dimensionState = layout.dimensionLines;
+  const dimensionList = activeDimensionList(dimensionState);
+  const [addingDimension, setAddingDimension] = useState(false);
+  const [dimensionStart, setDimensionStart] = useState(null);
+  const [dimensionPreview, setDimensionPreview] = useState(null);
+  const dimensionTool = addingDimension
+    ? { start: dimensionStart, snap: dimensionState.snap, orthogonal: dimensionState.orthogonal }
+    : null;
+  const cancelDimension = useCallback(() => {
+    setAddingDimension(false);
+    setDimensionStart(null);
+    setDimensionPreview(null);
+  }, []);
+  useEffect(cancelDimension, [layout.id, dimensionState.activeSetId, modal, libraryTab]);
+  const previewDimension = useCallback((point) => {
+    setDimensionPreview((previous) =>
+      point?.join(',') === previous?.join(',') ? previous : point,
+    );
+  }, []);
   const artworkPlacementGroups = useMemo(() => {
     const byArtwork = new Map();
     const byPlacement = new Map();
@@ -644,6 +665,7 @@ function App() {
   const tell = useCallback((message) => setNotice(message), []);
   function chooseWalkStart() {
     if (mode !== 'orbit') return;
+    cancelDimension();
     cancelPartitionPlacement();
     cancelSteelLine();
     cancelPlacement();
@@ -655,16 +677,20 @@ function App() {
     if (walkAdjusting) cancelPlacement();
     setWalkAdjusting(!walkAdjusting);
   }
-  const applyOpenedProject = useCallback((data) => {
-    const d = validateProject(data);
-    setHistory((h) => ({ past: [...h.past.slice(-39), h.present], present: d, future: [] }));
-    setStorageEnabled(true);
-    setSelected([]);
-    setPartitionSelection(EMPTY_SELECTION);
-    setSelectedSteelFrame(null);
-    setSelectedSceneObject(null);
-    setCompareId('');
-  }, []);
+  const applyOpenedProject = useCallback(
+    (data) => {
+      const d = validateProject(data);
+      cancelDimension();
+      setHistory((h) => ({ past: [...h.past.slice(-39), h.present], present: d, future: [] }));
+      setStorageEnabled(true);
+      setSelected([]);
+      setPartitionSelection(EMPTY_SELECTION);
+      setSelectedSteelFrame(null);
+      setSelectedSceneObject(null);
+      setCompareId('');
+    },
+    [cancelDimension],
+  );
   function markCloudFile(file) {
     setCloudFile(file);
     window.history.replaceState(null, '', cloudURL(file.config, file.path));
@@ -826,6 +852,7 @@ function App() {
   );
   const undo = useCallback(() => {
     cancelPartitionPlacement();
+    cancelDimension();
     setHistory((h) =>
       h.past.length
         ? { past: h.past.slice(0, -1), present: h.past.at(-1), future: [h.present, ...h.future] }
@@ -834,12 +861,54 @@ function App() {
   }, []);
   const redo = useCallback(() => {
     cancelPartitionPlacement();
+    cancelDimension();
     setHistory((h) =>
       h.future.length
         ? { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) }
         : h,
     );
   }, []);
+  function updateDimensions(change) {
+    update((d) => change(d.layouts.find((l) => l.id === layout.id).dimensionLines));
+  }
+  function startDimension() {
+    cancelPlacement();
+    cancelPartitionPlacement();
+    cancelSteelLine();
+    closeContextMenu();
+    if (mode === 'walk-start') setMode('orbit');
+    if (!dimensionState.visible)
+      updateDimensions((state) => {
+        state.visible = true;
+      });
+    setAddingDimension(true);
+  }
+  function commitDimensionPoint(point) {
+    if (!dimensionStart) {
+      setDimensionStart(point);
+      return;
+    }
+    const line = { id: uid(), start: dimensionStart, end: point };
+    if (!dimensionLength(line)) {
+      tell('始点と異なる位置を選んでください');
+      return;
+    }
+    updateDimensions((state) => activeDimensionList(state).lines.push(line));
+    cancelDimension();
+  }
+  function deleteDimension(id) {
+    updateDimensions((state) => {
+      const list = activeDimensionList(state);
+      list.lines = list.lines.filter((line) => line.id !== id);
+    });
+  }
+  const dimensionControls = {
+    dimensionLines: dimensionState.visible ? dimensionList.lines : EMPTY_SELECTION,
+    dimensionTool,
+    dimensionPreview,
+    onDimensionPreview: previewDimension,
+    onDimensionPoint: commitDimensionPoint,
+  };
   const select = useCallback(
     (id, multi = false, keepGroup = false) => {
       setSelectedSceneObject(null);
@@ -894,7 +963,7 @@ function App() {
       cancelPlacement();
       cancelPartitionPlacement();
       cancelSteelLine();
-      if (target.type === 'artwork-catalog') {
+      if (target.type === 'artwork-catalog' || target.type === 'dimension') {
         setContextTarget(target);
         return;
       }
@@ -1149,6 +1218,11 @@ function App() {
   }, []);
   useEffect(() => {
     const key = (e) => {
+      if (e.code === 'Escape' && addingDimension) {
+        e.preventDefault();
+        cancelDimension();
+        return;
+      }
       if (
         modal ||
         (contextTarget && e.code === 'Delete') ||
@@ -1213,6 +1287,8 @@ function App() {
     };
   }, [
     modal,
+    addingDimension,
+    cancelDimension,
     contextTarget,
     selected,
     selectedPartitions,
@@ -1507,6 +1583,7 @@ function App() {
     moveGroup(p.id, changes, groupMoveEnabled ? selected : [p.id]);
   const planProps = {
     ...objectControls,
+    ...dimensionControls,
     project,
     selected,
     compare,
@@ -1596,7 +1673,7 @@ function App() {
       </header>
       <div className={`workspace ${collapsedPanels.library ? 'library-collapsed' : ''}`}>
         <aside id="library-panel" className="library sidebar" hidden={collapsedPanels.library}>
-          <div className="sidebar-tabs">
+          <div className="sidebar-tabs library-tabs">
             <button
               className={libraryTab === 'artworks' ? 'active' : ''}
               onClick={() => setLibraryTab('artworks')}
@@ -1626,6 +1703,12 @@ function App() {
               onClick={() => setLibraryTab('layouts')}
             >
               プラン <small>{project.layouts.length}</small>
+            </button>
+            <button
+              className={libraryTab === 'dimensions' ? 'active' : ''}
+              onClick={() => setLibraryTab('dimensions')}
+            >
+              寸法
             </button>
           </div>
           {libraryTab === 'artworks' ? (
@@ -1758,6 +1841,57 @@ function App() {
               onEditRails={() => setModal('rails')}
               showRails={showRails}
               onShowRails={setShowRails}
+            />
+          ) : libraryTab === 'dimensions' ? (
+            <DimensionPanel
+              key={layout.id}
+              state={dimensionState}
+              tool={dimensionTool}
+              showBuilding={dimensions}
+              onShowBuilding={setDimensions}
+              onSettings={(key, value) => {
+                updateDimensions((state) => {
+                  state[key] = value;
+                });
+                if (key === 'visible' && !value) cancelDimension();
+                else previewDimension(null);
+              }}
+              onStart={startDimension}
+              onCancel={cancelDimension}
+              onDelete={deleteDimension}
+              onClear={() =>
+                updateDimensions((state) => {
+                  activeDimensionList(state).lines = [];
+                })
+              }
+              onSave={(name) => {
+                const id = uid();
+                updateDimensions((state) => {
+                  state.sets.push({
+                    id,
+                    name,
+                    lines: structuredClone(activeDimensionList(state).lines),
+                  });
+                });
+                tell(`「${name}」を寸法一覧に保存しました`);
+              }}
+              onSwitch={(id) =>
+                updateDimensions((state) => {
+                  state.activeSetId = id;
+                })
+              }
+              onLoad={() =>
+                updateDimensions((state) => {
+                  state.lines = structuredClone(activeDimensionList(state).lines);
+                  state.activeSetId = '';
+                })
+              }
+              onRemoveSet={() =>
+                updateDimensions((state) => {
+                  state.sets = state.sets.filter((set) => set.id !== state.activeSetId);
+                  state.activeSetId = '';
+                })
+              }
             />
           ) : (
             <div className="layouts-panel">
@@ -1951,11 +2085,14 @@ function App() {
               <Icon name="grid" />
             </button>
             <button
-              title="寸法表示"
-              aria-pressed={dimensions}
-              className={`icon-button ${dimensions ? 'on' : ''}`}
-              aria-label="寸法表示"
-              onClick={() => setDimensions(!dimensions)}
+              title="寸法タブを開く"
+              aria-expanded={libraryTab === 'dimensions' && !collapsedPanels.library}
+              className={`icon-button ${libraryTab === 'dimensions' && !collapsedPanels.library ? 'on' : ''}`}
+              aria-label="寸法"
+              onClick={() => {
+                setCollapsedPanels((panels) => ({ ...panels, library: false }));
+                setLibraryTab('dimensions');
+              }}
             >
               <Icon name="ruler" />
             </button>
@@ -2045,6 +2182,7 @@ function App() {
             >
               <Scene
                 {...objectControls}
+                {...dimensionControls}
                 ref={scene}
                 project={project}
                 selected={selected}
@@ -2722,12 +2860,16 @@ function App() {
           const sceneObject =
             contextTarget.type === 'scene-object' &&
             sceneObjects.find((o) => o.id === contextTarget.id);
+          const dimension =
+            contextTarget.type === 'dimension' &&
+            dimensionList.lines.find((line) => line.id === contextTarget.id);
           const membraneFace =
             contextTarget.type === 'steel-membrane' &&
             steelFrame &&
             steelFrame.membrane.faces.includes(contextTarget.faceIndex) &&
             frameGeometry(steelFrame, project).shape.faces[contextTarget.faceIndex];
-          if (!art && !partition && !steelFrame && !steelLineFace && !sceneObject) return null;
+          if (!art && !partition && !steelFrame && !steelLineFace && !sceneObject && !dimension)
+            return null;
           if (contextTarget.type === 'steel-membrane' && !membraneFace) return null;
           const menu = (
             <ObjectContextMenu
@@ -2739,6 +2881,7 @@ function App() {
               steelLineFace={steelLineFace}
               membraneFace={membraneFace}
               sceneObject={sceneObject}
+              dimension={dimension}
               partitionCount={partitionIds.length}
               placementCount={artworkIds.length}
               onDeleteAll={
@@ -2769,7 +2912,8 @@ function App() {
               }}
               onDelete={() => {
                 closeContextMenu();
-                if (sceneObject) removeSceneObject(sceneObject.id);
+                if (dimension) deleteDimension(dimension.id);
+                else if (sceneObject) removeSceneObject(sceneObject.id);
                 else if (partition) removePartitions(partitionIds);
                 else if (steelLineFace) {
                   changeSteelLineFace(steelLineFace.id, { enabled: false });

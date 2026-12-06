@@ -215,7 +215,8 @@ export default function PlanWindow({
         tabIndex={0}
         aria-label="平面図の表示領域"
         onPointerDownCapture={(event) => {
-          const placing = planProps.placingArtworkId || planProps.placingPartition;
+          const placing =
+            planProps.placingArtworkId || planProps.placingPartition || planProps.dimensionTool;
           const background = !placing && !event.target.closest(objectSelector);
           if (
             event.button !== 1 &&

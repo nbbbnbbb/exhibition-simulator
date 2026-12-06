@@ -1,5 +1,5 @@
 // Three.js raycasts also report hidden meshes and editor helpers.
-function isVisibleHit({ object, face }) {
+export function isVisibleHit({ object, face }) {
   for (let node = object; node; node = node.parent) {
     if (node.visible === false) return false;
   }
