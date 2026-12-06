@@ -1,4 +1,4 @@
-import { useEffect, useRef, useMemo, forwardRef, useImperativeHandle } from 'react';
+import { useEffect, useRef, useMemo, useState, forwardRef, useImperativeHandle } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -17,6 +17,12 @@ import { clearArtworkLabel, updateArtworkLabels } from './artworkLabels3D.js';
 import { createArtworkTextures, setArtworkTexture } from './artworkTextures3D.js';
 import { createArtworkOverlayPreview } from './artworkOverlayPreview.js';
 import { pickSceneObject } from './objectPicking.js';
+import { DimensionDot, DimensionMark } from './DimensionGraphics.jsx';
+import {
+  createDimensionPicker,
+  pickDimensionMark,
+  projectDimensionOverlay,
+} from './dimensionScene.js';
 import { makeSceneObject, highlightSceneObject } from './SceneObjects3D.js';
 import { validateSceneObject, objectFootprint } from './sceneObjects.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
@@ -139,12 +145,18 @@ export const Scene = forwardRef(function Scene(
     onPreview,
     onPlace,
     labelSettings,
+    dimensionLines,
+    dimensionTool,
+    dimensionPreview,
+    onDimensionPreview,
+    onDimensionPoint,
   },
   ref,
 ) {
   const host = useRef();
   const engine = useRef();
   const current = useRef();
+  const [dimensionOverlay, setDimensionOverlay] = useState(null);
   const snapGeometry = useMemo(() => steelSnapGeometry(project), [project]);
   current.current = {
     snapGeometry,
@@ -194,6 +206,11 @@ export const Scene = forwardRef(function Scene(
     onPreview,
     onPlace,
     labelSettings,
+    dimensionLines,
+    dimensionTool,
+    dimensionPreview,
+    onDimensionPreview,
+    onDimensionPoint,
   };
   const geometryKey = useMemo(
     () =>
@@ -510,6 +527,13 @@ export const Scene = forwardRef(function Scene(
     floorLines.userData.editorOnly = true;
     const ceiling = new THREE.Group();
     const artGroup = new THREE.Group();
+    const measureAtPointer = createDimensionPicker(camera, renderer.domElement, [
+      world,
+      ceiling,
+      artGroup,
+    ]);
+    let overlay = null;
+    let previousDimensions = null;
     const artworkSurfaces = new Map();
     const partitionMeshes = new Map();
     const artworkOverlayPreview = createArtworkOverlayPreview(
@@ -667,6 +691,7 @@ export const Scene = forwardRef(function Scene(
           !!drag,
         );
         renderer.render(scene, camera);
+        drawDimensions(c);
       },
       ghostGroup,
       previewGroup,
@@ -843,6 +868,36 @@ export const Scene = forwardRef(function Scene(
       );
       camera.updateWorldMatrix(true, false);
       ray.setFromCamera(pointer, camera);
+    }
+    function drawDimensions(c) {
+      const start = c.dimensionTool?.start;
+      const preview = c.dimensionTool && c.dimensionPreview;
+      if (renderer.xr.isPresenting || !(c.dimensionLines.length || start || preview)) {
+        if (overlay) setDimensionOverlay(null);
+        overlay = null;
+        previousDimensions = null;
+        return;
+      }
+      const width = renderer.domElement.clientWidth;
+      const height = renderer.domElement.clientHeight;
+      const signature = [
+        c.dimensionLines,
+        start,
+        preview,
+        width,
+        height,
+        ...camera.matrixWorldInverse.elements,
+        ...camera.projectionMatrix.elements,
+      ];
+      if (previousDimensions?.every((value, i) => value === signature[i])) return;
+      previousDimensions = signature;
+      overlay = projectDimensionOverlay(camera, width, height, c.dimensionLines, start, preview);
+      setDimensionOverlay(overlay);
+    }
+    function dimensionAtPointer(ev) {
+      if (!overlay) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      return pickDimensionMark(overlay.marks, ev.clientX - rect.left, ev.clientY - rect.top);
     }
     function aimWalk(ev, start) {
       cast(ev);
@@ -1060,7 +1115,8 @@ export const Scene = forwardRef(function Scene(
       ev.preventDefault();
       ev.stopImmediatePropagation();
       e.cancelObjectDrag();
-      const target = pickObject(ev);
+      const dimension = dimensionAtPointer(ev);
+      const target = dimension ? { type: 'dimension', id: dimension.id } : pickObject(ev);
       if (!target) {
         current.current.onObjectContextMenu?.(null);
         return;
@@ -1103,13 +1159,21 @@ export const Scene = forwardRef(function Scene(
       return offset;
     }
     function down(ev) {
-      if (ev.button === 2 && pickObject(ev)) {
+      if (ev.button === 2 && (dimensionAtPointer(ev) || pickObject(ev))) {
         ev.stopImmediatePropagation();
         ev.preventDefault();
         return;
       }
       if (ev.button !== 0 || !ev.isPrimary || drag || look || planeHandlePointer !== null) return;
       const c = current.current;
+      if (c.dimensionTool) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        renderer.domElement.focus();
+        const point = measureAtPointer(ev, c.dimensionTool, snappingProjection());
+        if (point) c.onDimensionPoint(point);
+        return;
+      }
       if (c.mode === 'walk-start') {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -1272,6 +1336,11 @@ export const Scene = forwardRef(function Scene(
       }
     }
     function move(ev) {
+      const c = current.current;
+      if (c.dimensionTool) {
+        c.onDimensionPreview(measureAtPointer(ev, c.dimensionTool, snappingProjection()));
+        return;
+      }
       if (current.current.mode === 'walk-start') {
         const start = current.current.walkStartPosition;
         if (start) aimWalk(ev, start);
@@ -1517,6 +1586,7 @@ export const Scene = forwardRef(function Scene(
       }
     };
     function leave() {
+      if (current.current.dimensionTool) current.current.onDimensionPreview(null);
       e.lastPartitionPointer = null;
       if (current.current.placingPartition) current.current.onPartitionPreview?.(null);
       e.lastSteelPointer = null;
@@ -2377,7 +2447,7 @@ export const Scene = forwardRef(function Scene(
     e.refreshSteelPreview?.();
     const placingPlane = steelLineTool?.phase === 'plane';
     e.renderer.domElement.style.cursor =
-      placingPartition || mode === 'walk-start'
+      placingPartition || dimensionTool || mode === 'walk-start'
         ? 'crosshair'
         : steelLineTool
           ? placingPlane
@@ -2419,7 +2489,7 @@ export const Scene = forwardRef(function Scene(
     host.current.dataset.steelWorkplaneCenter = steelLineTool
       ? steelPlaneCenter(steelLineTool).join(',')
       : '';
-  }, [steelLineTool, placingPartition, geometryKey, mode]);
+  }, [steelLineTool, placingPartition, !!dimensionTool, geometryKey, mode]);
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
@@ -2721,6 +2791,21 @@ export const Scene = forwardRef(function Scene(
     movingPlacementId,
     movingPlacementIds,
     placementPreview,
+    dimensionLines,
+    dimensionTool?.start,
+    dimensionPreview,
   ]);
-  return <div className="scene-host" ref={host} />;
+  return (
+    <div className="scene-host" ref={host}>
+      {dimensionOverlay && (
+        <svg className="dimension-scene-overlay" aria-hidden="true">
+          {dimensionOverlay.marks.map((mark) => (
+            <DimensionMark key={mark.line.id} {...mark} />
+          ))}
+          {dimensionOverlay.draft && <DimensionMark {...dimensionOverlay.draft} draft />}
+          <DimensionDot point={dimensionOverlay.dot} />
+        </svg>
+      )}
+    </div>
+  );
 });

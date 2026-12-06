@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo, useCallback } from 'react';
+import { useRef, useEffect, useMemo, useCallback, useState } from 'react';
 import { walls, polygon, format, partitionGeometry } from './domain.js';
 import {
   previewArtworkAddition,
@@ -11,6 +11,11 @@ import { frameGeometry, validateFrame } from './steelFrames.js';
 import { detectSteelLineFaces } from './steelLineFaces.js';
 import { pickPartitionRail, previewPartition, previewPartitionMove } from './partitionPlacement.js';
 import { objectFootprint, screenFootprints, validateSceneObject } from './sceneObjects.js';
+import { addDimensionEdges, dimensionPoint, dimensionLength } from './dimensionLines.js';
+import { DimensionDot, DimensionMark } from './DimensionGraphics.jsx';
+
+const planDimensionPoint = ([x, , z]) => ({ x, y: z });
+
 export default function Plan({
   project,
   selected,
@@ -50,6 +55,11 @@ export default function Plan({
   onPlace,
   labelSettings,
   viewTransform,
+  dimensionLines = [],
+  dimensionTool,
+  dimensionPreview,
+  onDimensionPreview,
+  onDimensionPoint,
 }) {
   const svg = useRef();
   const drag = useRef();
@@ -125,6 +135,100 @@ export default function Plan({
     zoom = viewTransform?.zoom || 1;
   const viewWidth = baseWidth / zoom,
     viewHeight = baseHeight / zoom;
+  const [dimensionScale, setDimensionScale] = useState(60);
+  const showCustomDimensions = !mini && (dimensionLines.length > 0 || !!dimensionTool);
+  useEffect(() => {
+    if (!showCustomDimensions) return;
+    const element = svg.current;
+    const resize = () => {
+      const matrix = element.getScreenCTM();
+      if (matrix?.a > 0) setDimensionScale(1 / matrix.a);
+    };
+    resize();
+    const observer = new element.ownerDocument.defaultView.ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [showCustomDimensions, viewWidth, viewHeight]);
+  const snappingDimensions = !mini && dimensionTool?.snap === true;
+  const dimensionPlaneHeight = dimensionTool?.start?.[1] ?? 0;
+  const dimensionTargets = useMemo(() => {
+    if (!snappingDimensions) return null;
+    const targets = { points: [], edges: [] };
+    const add = (points, name, closed) =>
+      addDimensionEdges(
+        targets,
+        points.map(([x, z]) => [x, dimensionPlaneHeight, z]),
+        name,
+        closed,
+      );
+    add(polygon(b), '床');
+    add(
+      [
+        [-b.columnSize, b.length - 4970 - b.columnSize],
+        [0, b.length - 4970 - b.columnSize],
+        [0, b.length - 4970],
+        [-b.columnSize, b.length - 4970],
+      ],
+      '柱',
+    );
+    for (const w of ws)
+      add(
+        [
+          [w.start.x, w.start.z],
+          [w.end.x, w.end.z],
+        ],
+        w.name,
+      );
+    for (const p of layout.partitions) {
+      const g = partitionGeometry(p, project.rails);
+      add(
+        [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ].map(([s, n]) => [
+          g.x + (g.tangent.x * p.width * s + g.normal.x * p.thickness * n) / 2,
+          g.z + (g.tangent.z * p.width * s + g.normal.z * p.thickness * n) / 2,
+        ]),
+        p.name,
+      );
+    }
+    for (const frame of layout.steelFrames) {
+      const { nodes, shape } = frameGeometries.get(frame);
+      for (const member of shape.members)
+        add(
+          member.map((i) => [nodes[i][0], nodes[i][2]]),
+          frame.name,
+        );
+    }
+    for (const o of layout.sceneObjects)
+      for (const footprint of footprints.get(o)) add(footprint, o.name);
+    for (const p of layout.placements) {
+      const artwork = artworksById.get(p.artworkId);
+      const wall = wallsById.get(p.wallId);
+      if (!artwork || !wall) continue;
+      add(
+        [-0.5, 0.5].map((edge) => [
+          wall.start.x + wall.tangent.x * (p.s + artwork.width * edge) + wall.normal.x * 105,
+          wall.start.z + wall.tangent.z * (p.s + artwork.width * edge) + wall.normal.z * 105,
+        ]),
+        artwork.title,
+      );
+    }
+    return targets;
+  }, [
+    snappingDimensions,
+    dimensionPlaneHeight,
+    b,
+    ws,
+    layout,
+    project.rails,
+    frameGeometries,
+    footprints,
+    artworksById,
+    wallsById,
+  ]);
   const cancelDrag = useCallback(() => {
     const d = drag.current;
     const steel = steelDrag.current;
@@ -182,6 +286,19 @@ export default function Plan({
     p.x = e.clientX;
     p.y = e.clientY;
     return p.matrixTransform(svg.current.getScreenCTM().inverse());
+  };
+  const measureAtPointer = (e) => {
+    const p = point(e);
+    const matrix = svg.current.getScreenCTM();
+    const project = ([x, , z]) => new DOMPoint(x, z).matrixTransform(matrix);
+    return dimensionPoint(
+      [p.x, dimensionPlaneHeight, p.y],
+      dimensionTool,
+      dimensionTargets,
+      project,
+      { x: e.clientX, y: e.clientY },
+      [0, 2],
+    );
   };
   const pointerPreview = (e) => {
     const d = drag.current,
@@ -790,6 +907,7 @@ export default function Plan({
   };
   return (
     <svg
+      data-adding-dimension={String(!!dimensionTool && !mini)}
       data-placing={String(!!(placingArtworkId || movingPlacementId || placingPartition) && !mini)}
       data-placing-partition={String(placingPartition && !mini)}
       data-partition-preview-rail={partitionPreview?.partition?.railId || ''}
@@ -805,6 +923,10 @@ export default function Plan({
       role="img"
       aria-label={mini ? '現在地ミニマップ' : '寸法付き展示平面図'}
       onPointerMoveCapture={(e) => {
+        if (dimensionTool && !mini) {
+          onDimensionPreview(measureAtPointer(e));
+          return;
+        }
         if (placingPartition && !mini) {
           e.stopPropagation();
           pointerPartitionPreview(e);
@@ -817,6 +939,13 @@ export default function Plan({
       }}
       onPointerDownCapture={(e) => {
         if (e.button !== 0 || !e.isPrimary) return;
+        if (dimensionTool && !mini) {
+          e.stopPropagation();
+          e.preventDefault();
+          const position = measureAtPointer(e);
+          if (position) onDimensionPoint(position);
+          return;
+        }
         if (placingPartition && !mini) {
           e.stopPropagation();
           e.preventDefault();
@@ -840,6 +969,18 @@ export default function Plan({
       onPointerCancel={up}
       onLostPointerCapture={up}
       onContextMenuCapture={(e) => {
+        const dimension = e.target.closest('[data-dimension-id]');
+        if (dimension) {
+          e.preventDefault();
+          e.stopPropagation();
+          onObjectContextMenu?.({
+            type: 'dimension',
+            id: dimension.dataset.dimensionId,
+            x: e.clientX,
+            y: e.clientY,
+          });
+          return;
+        }
         const artwork = artworkAtPointer(e);
         if (!artwork?.placement) return;
         e.preventDefault();
@@ -853,6 +994,7 @@ export default function Plan({
         });
       }}
       onPointerLeave={() => {
+        if (dimensionTool && !mini) onDimensionPreview(null);
         if (placingPartition && !mini) onPartitionPreview?.(null);
         if (placingArtworkId && !mini) onPreview?.(null);
       }}
@@ -1027,6 +1169,36 @@ export default function Plan({
           {label(x - 1400, 3000, '真北 / N')}
         </g>
       )}
+      {showCustomDimensions &&
+        dimensionLines.map((line) => (
+          <DimensionMark
+            key={line.id}
+            line={line}
+            start={planDimensionPoint(line.start)}
+            end={planDimensionPoint(line.end)}
+            scale={dimensionScale}
+            interactive
+          />
+        ))}
+      {showCustomDimensions &&
+        dimensionTool &&
+        (() => {
+          const start = dimensionTool.start;
+          const end = dimensionPreview;
+          const line = start && end && { start, end };
+          if (line && dimensionLength(line))
+            return (
+              <DimensionMark
+                line={line}
+                start={planDimensionPoint(start)}
+                end={planDimensionPoint(end)}
+                scale={dimensionScale}
+                draft
+              />
+            );
+          const dot = end || start;
+          return dot && <DimensionDot point={planDimensionPoint(dot)} scale={dimensionScale} />;
+        })()}
     </svg>
   );
 }

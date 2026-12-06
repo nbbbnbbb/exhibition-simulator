@@ -8,6 +8,7 @@ import { DEFAULT_LABELS, validateLabels } from './artworkLabels.js';
 import { DEFAULT_DISPLAY_SETTINGS, validateDisplaySettings } from './displaySettings.js';
 import { DEFAULT_STEEL_LINE_SETTINGS, validateSteelLineSettings } from './steelLinePlacement.js';
 import { imageMarginsProblem } from './imageMargins.js';
+import { createDimensionState, validateDimensionState } from './dimensionLines.js';
 import {
   connectedPartitionFaces,
   fitWallArea,
@@ -462,6 +463,7 @@ export function createProject() {
         steelFrames: [],
         sceneObjects: [],
         steelLineMembranes: [],
+        dimensionLines: createDimensionState(),
         placements: [
           { id: 'p-1', artworkId: 'art-1', wallId: 'west', s: 6000, bottom: 950 },
           { id: 'p-2', artworkId: 'art-2', wallId: 'west', s: 8500, bottom: 1050 },
@@ -582,6 +584,7 @@ export function validateProject(d) {
       throw new Error('外部SVGは取り込めません。PNG/JPEG/WebPに変換してください');
   }
   for (const l of d.layouts) {
+    validateDimensionState(l);
     l.lighting ??= lightingDefaults();
     validateLighting(l.lighting);
     if (

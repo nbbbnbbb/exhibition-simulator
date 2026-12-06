@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { format } from './domain.js';
+import { dimensionLength } from './dimensionLines.js';
 
 export default function ObjectContextMenu({
   target,
@@ -9,6 +10,7 @@ export default function ObjectContextMenu({
   steelLineFace,
   membraneFace,
   sceneObject,
+  dimension,
   partitionCount,
   placementCount,
   onClose,
@@ -59,6 +61,7 @@ export default function ObjectContextMenu({
   const catalog = target.type === 'artwork-catalog';
   const isLine = steelFrame?.kind === 'line';
   const name =
+    (dimension && `${format(dimensionLength(dimension))} mm`) ||
     art?.title ||
     partition?.name ||
     sceneObject?.name ||
@@ -67,32 +70,36 @@ export default function ObjectContextMenu({
       : steelLineFace
         ? `${steelLineFace.name}の膜`
         : steelFrame?.name);
-  const menuLabel = sceneObject
-    ? '形状・人物のメニュー'
-    : art
-      ? '作品のメニュー'
-      : partition
-        ? '可動壁のメニュー'
-        : isMembrane
-          ? '膜のメニュー'
-          : isLine
-            ? '鉄骨ラインのメニュー'
-            : '鉄骨フレームのメニュー';
-  const deleteLabel = sceneObject
-    ? '形状・人物の配置を削除'
-    : art
-      ? catalog && placementCount > 1
-        ? '全配置解除'
-        : '作品の配置を削除'
-      : partition
-        ? partitionCount > 1
-          ? `選択した可動壁 ${partitionCount} 枚を削除`
-          : '可動壁を削除'
-        : isMembrane
-          ? 'この面の膜を削除'
-          : isLine
-            ? '鉄骨ラインを削除'
-            : '鉄骨フレームを削除';
+  const menuLabel = dimension
+    ? '寸法線のメニュー'
+    : sceneObject
+      ? '形状・人物のメニュー'
+      : art
+        ? '作品のメニュー'
+        : partition
+          ? '可動壁のメニュー'
+          : isMembrane
+            ? '膜のメニュー'
+            : isLine
+              ? '鉄骨ラインのメニュー'
+              : '鉄骨フレームのメニュー';
+  const deleteLabel = dimension
+    ? '寸法線を削除'
+    : sceneObject
+      ? '形状・人物の配置を削除'
+      : art
+        ? catalog && placementCount > 1
+          ? '全配置解除'
+          : '作品の配置を削除'
+        : partition
+          ? partitionCount > 1
+            ? `選択した可動壁 ${partitionCount} 枚を削除`
+            : '可動壁を削除'
+          : isMembrane
+            ? 'この面の膜を削除'
+            : isLine
+              ? '鉄骨ラインを削除'
+              : '鉄骨フレームを削除';
   const dimensions = art || partition || steelFrame || sceneObject;
   return (
     <div
@@ -135,12 +142,12 @@ export default function ObjectContextMenu({
           <span>{steelLineFace ? '輪郭のラインは残ります' : '鉄骨フレームは残ります'}</span>
         ) : isLine ? (
           <span>長さ {format(Math.hypot(...steelFrame.lineEnd))} mm</span>
-        ) : (
+        ) : dimensions ? (
           <span>
             {format(dimensions.width)} × {format(dimensions.height)} ×{' '}
             {format(dimensions.thickness ?? dimensions.depth)} mm
           </span>
-        )}
+        ) : null}
       </div>
       {art && (
         <button role="menuitem" onClick={onInfo}>

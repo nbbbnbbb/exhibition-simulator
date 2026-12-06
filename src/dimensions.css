@@ -1,0 +1,98 @@
+.sidebar-tabs.library-tabs {
+  height: auto;
+  min-height: 55px;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.library-tabs > button {
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+.dimensions-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 14px;
+  overflow: auto;
+}
+
+.dimension-options,
+.dimension-section {
+  display: grid;
+  gap: 7px;
+}
+
+.dimension-options {
+  grid-template-columns: 1fr 1fr;
+}
+
+.dimension-options label {
+  font-size: 12px;
+}
+
+.dimension-section {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.dimension-section select,
+.dimension-section input {
+  min-width: 0;
+}
+
+.dimension-actions,
+.dimension-heading,
+.dimension-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dimension-actions {
+  flex-wrap: wrap;
+}
+
+.dimension-actions input {
+  flex: 1 1 90px;
+}
+
+.dimension-heading,
+.dimension-list li {
+  justify-content: space-between;
+}
+
+.dimension-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.dimension-scene-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.custom-dimension {
+  color: #1666d8;
+}
+
+.custom-dimension text {
+  font-family: inherit;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+
+.plan-svg[data-adding-dimension='true'],
+.plan-svg[data-adding-dimension='true'] * {
+  cursor: crosshair;
+}
